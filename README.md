@@ -1,9 +1,9 @@
 # SpeedDock
 
 SpeedDock adds two small panels next to the macOS Dock, one on each side, filled with
-one-click tools. It doesn't replace the Dock: it follows it. When the Dock grows,
+one-click tools. It doesn't replace the Dock, but sits on either side of it. When the Dock grows,
 shrinks, hides or moves to another edge or display, the panels move with it, and when
-space runs out, the modules you care about least hide first.
+space runs out, you decide what modules hide first.
 
 ## Modules
 
@@ -30,8 +30,8 @@ Panels, and choose which ones hide first in Settings › Priority. Touch Screen 
 Light only appear on Macs with that hardware.
 
 Settings › General also has a **Dock lock**, which stops the Dock from jumping to
-another display when the pointer pushes against that display's bottom edge, without
-turning off "Displays have separate Spaces".
+another display when the pointer pushes against that display's bottom edge, without having to
+turn off "Displays have separate Spaces" in system settings.
 
 ## Requirements
 
@@ -71,8 +71,7 @@ tccutil reset Accessibility com.speeddock.SpeedDock
 SpeedDock asks for a permission only when something needs it. Accessibility is the
 one permission it asks for at first launch, because the panels can't work without
 it. Every other permission belongs to a single module and is asked for when you turn
-that module on in Settings, never earlier. If you never turn a module on, you're
-never asked for its permission. Each request first explains why it's needed, and
+that module on in Settings. Each request first explains why it's needed, and
 "Not Now" leaves the module on but inactive until you grant it.
 
 | Permission | Used by | Why |
@@ -86,7 +85,7 @@ never asked for its permission. Each request first explains why it's needed, and
 ### Why Touch Screen needs Full Disk Access
 
 Full Disk Access sounds like far more than turning a touch screen on and off, and it
-is. There's no narrower permission that does the job.
+is, but there's no narrower permission that does the job.
 
 The touch on/off switch is the setting "Ignore Touch Gestures" in System Settings ›
 Accessibility › Touch. macOS stores it in the `com.apple.universalaccess`
@@ -106,9 +105,7 @@ What SpeedDock does with it:
   that blocks touches, because that process only accepts the "touch on" message from
   System Settings. macOS starts it again right away.
 
-If you'd rather not grant it, leave the Touch Screen module off. Nothing else in
-SpeedDock needs Full Disk Access, and you can toggle touch in System Settings as
-before.
+If you'd rather not grant it, leave the Touch Screen module off.
 
 ## Private APIs
 
@@ -137,6 +134,12 @@ builds with test hooks compiled in and launches SpeedDock with `SPEEDDOCK_DEBUG=
 logging to `build/debug.log`. The test hooks let other processes post clicks and
 drags through SpeedDock's permissions, so normal builds leave them out.
 
+## Efficiency
+
+SpeedDock is written to be as resource-light as it can possibly be. It is designed to replace many seperate single-purpose background apps into a single, efficient package. The idle app uses only 17mb of RAM with all modules loaded.
+
+For reference, tools like [DockAnchor](https://github.com/bwya77/DockAnchor) use more RAM for its single purpose than the entirety of SpeedDock where it is just 1 of its many features.
+
 ## Credits
 
 Logo Light follows the approach of [LogoLight](https://github.com/jaxmef/LogoLight)
@@ -147,3 +150,9 @@ SpeedDock isn't affiliated with or endorsed by Apple.
 ## License
 
 [MIT](LICENSE)
+
+## Author
+
+SpeedDock is created by me, Wout.
+The majority of the code is written with assistance of Claude Code, as I do not have experience with native Swift code.
+It is not 'vibecoded' however, as I closely monitor its structure, quality and efficiency.
