@@ -27,14 +27,8 @@ final class MagnifierModule: PanelModule {
     func shutDown(_ reason: UnloadReason) { close() }
 
     private func open() {
-        guard CGPreflightScreenCaptureAccess() else {
-            // Shows macOS's request the first time; after that, the setting has to be
-            // turned on in System Settings.
-            if !CGRequestScreenCaptureAccess() {
-                NSWorkspace.shared.open(URL(string:
-                    "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")!)
-            }
-            button.toolTip = "Magnifier needs Screen Recording permission (System Settings › Privacy & Security)"
+        guard ModulePermissions.isGranted(for: .magnifier) else {
+            ModulePermissions.request(for: .magnifier)
             return
         }
         let zoom = UserDefaults.standard.object(forKey: Self.zoomKey) as? Int ?? 3

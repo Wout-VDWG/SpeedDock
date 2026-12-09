@@ -3,7 +3,7 @@
 SpeedDock adds two small panels next to the macOS Dock, one on each side, filled with
 one-click tools. It doesn't replace the Dock, but sits on either side of it. When the Dock grows,
 shrinks, hides or moves to another edge or display, the panels move with it, and when
-space runs out, you decide what modules hide first.
+space runs out, you decide which modules hide first.
 
 ## Modules
 
@@ -31,7 +31,7 @@ Light only appear on Macs with that hardware.
 
 Settings › General also has a **Dock lock**, which stops the Dock from jumping to
 another display when the pointer pushes against that display's bottom edge, without having to
-turn off "Displays have separate Spaces" in system settings.
+turn off "Displays have separate Spaces" in System Settings.
 
 ## Requirements
 
@@ -71,8 +71,8 @@ tccutil reset Accessibility com.speeddock.SpeedDock
 SpeedDock asks for a permission only when something needs it. Accessibility is the
 one permission it asks for at first launch, because the panels can't work without
 it. Every other permission belongs to a single module and is asked for when you turn
-that module on in Settings. Each request first explains why it's needed, and
-"Not Now" leaves the module on but inactive until you grant it.
+that module on in Settings. Each request first explains why it's needed. "Not Now"
+turns the module off again, and turning it back on asks again.
 
 | Permission | Used by | Why |
 |---|---|---|
@@ -136,9 +136,9 @@ drags through SpeedDock's permissions, so normal builds leave them out.
 
 ## Efficiency
 
-SpeedDock is written to be as resource-light as it can possibly be. It is designed to replace many seperate single-purpose background apps into a single, efficient package. The idle app uses only 17mb of RAM with all modules loaded.
+SpeedDock is written to be as resource-light as it can possibly be. It's designed to replace many separate single-purpose background apps with a single, efficient package. The idle app uses only about 20 MB of RAM with all modules loaded.
 
-For reference, tools like [DockAnchor](https://github.com/bwya77/DockAnchor) use more RAM for its single purpose than the entirety of SpeedDock where it is just 1 of its many features.
+For reference, tools like [DockAnchor](https://github.com/bwya77/DockAnchor) use more RAM for their single purpose than all of SpeedDock, where that's just one of many features.
 
 ## Credits
 
@@ -153,6 +153,4 @@ SpeedDock isn't affiliated with or endorsed by Apple.
 
 ## Author
 
-SpeedDock is created by me, Wout.
-The majority of the code is written with assistance of Claude Code, as I do not have experience with native Swift code.
-It is not 'vibecoded' however, as I closely monitor its structure, quality and efficiency.
+SpeedDock is made by me, Wout. Most of the code is written with the help of Claude Code, since I don't have experience with native Swift. It isn't 'vibecoded', though: I closely monitor its structure, quality and efficiency.

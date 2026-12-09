@@ -105,7 +105,7 @@ final class TouchScreenModule: NSObject, PanelModule, NSMenuDelegate {
 
     private func toggle() {
         guard TouchScreen.isAvailable else { return }
-        if !TouchScreen.setDisabled(!TouchScreen.isDisabled) { ModulePermissions.explainFullDiskAccess() }
+        if !TouchScreen.setDisabled(!TouchScreen.isDisabled) { ModulePermissions.request(for: .touchScreen) }
         update()
     }
 
