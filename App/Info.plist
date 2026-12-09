@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>SpeedDock</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.speeddock.SpeedDock</string>
+    <key>CFBundleName</key>
+    <string>SpeedDock</string>
+    <key>CFBundleDisplayName</key>
+    <string>SpeedDock</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <!-- Agent app: no Dock icon, no menu bar. -->
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <!-- Appearance module: only used if macOS ever drops the private API it normally uses. -->
+    <key>NSAppleEventsUsageDescription</key>
+    <string>SpeedDock asks System Events to switch between Light and Dark.</string>
+</dict>
+</plist>
