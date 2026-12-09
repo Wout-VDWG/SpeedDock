@@ -1,5 +1,7 @@
 # SpeedDock
 
+![SpeedDock: panels of one-click tools on both sides of the macOS Dock, with its Settings window](docs/images/banner.jpg)
+
 SpeedDock adds two small panels next to the macOS Dock, one on each side, filled with
 one-click tools. It doesn't replace the Dock, but sits on either side of it. When the Dock grows,
 shrinks, hides or moves to another edge or display, the panels move with it, and when
@@ -28,6 +30,11 @@ space runs out, you decide which modules hide first.
 Turn modules on or off in Settings › Modules, drag them between panels in Settings ›
 Panels, and choose which ones hide first in Settings › Priority. Touch Screen and Logo
 Light only appear on Macs with that hardware.
+
+The panels' look is up to you: plain symbols on glass that matches the Dock (top), or
+coloured icons on tinted glass (bottom), among other combinations in Settings › General.
+
+![The same panels in two styles: plain symbols on Dock glass, and coloured icons on red tinted glass](docs/images/styles.jpg)
 
 Settings › General also has a **Dock lock**, which stops the Dock from jumping to
 another display when the pointer pushes against that display's bottom edge, without having to
