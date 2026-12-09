@@ -33,10 +33,24 @@ Settings › General also has a **Dock lock**, which stops the Dock from jumping
 another display when the pointer pushes against that display's bottom edge, without having to
 turn off "Displays have separate Spaces" in System Settings.
 
+## Installing
+
+```bash
+brew tap Wout-VDWG/tap
+brew install --cask speeddock
+```
+
+SpeedDock isn't notarized by Apple, so macOS blocks it the first time you open it.
+Open it once, then click **Open Anyway** under System Settings › Privacy & Security.
+Update with `brew upgrade --cask speeddock`.
+
+You can also download the zip from [Releases](https://github.com/Wout-VDWG/SpeedDock/releases)
+and move `SpeedDock.app` to your Applications folder.
+
 ## Requirements
 
-- macOS 26 or later. SpeedDock is developed and tested on macOS 27 on Apple silicon.
-- Xcode 26 or later (Swift 6.2) to build it.
+- macOS 26 or later on Apple silicon. SpeedDock is developed and tested on macOS 27.
+- To build it yourself: Xcode 26 or later, or just its Command Line Tools (Swift 6.2).
 
 ## Building
 
@@ -133,6 +147,18 @@ distributed through the Mac App Store.
 builds with test hooks compiled in and launches SpeedDock with `SPEEDDOCK_DEBUG=1`,
 logging to `build/debug.log`. The test hooks let other processes post clicks and
 drags through SpeedDock's permissions, so normal builds leave them out.
+
+## Releasing
+
+Set the new version in `App/Info.plist`, commit and push, then run:
+
+```bash
+./scripts/release.sh
+```
+
+It builds and signs the app, publishes it as a GitHub release and points the
+Homebrew tap at it. Releases are always signed with the same certificate, so users
+keep their permissions when they update.
 
 ## Efficiency
 

@@ -3,6 +3,7 @@
 #   ./scripts/build.sh          build and install
 #   ./scripts/build.sh run      ... and (re)launch it
 #   ./scripts/build.sh debug    ... with test hooks, and relaunch it with logging to build/debug.log
+#   ./scripts/build.sh bundle   only build build/SpeedDock.app; don't install (used by release.sh)
 #
 # The app is installed (not run from build/) so the login item always points at a
 # bundle that exists, and always at the latest build.
@@ -32,6 +33,7 @@ mkdir -p "$BUILT/Contents/MacOS"
 cp .build/release/SpeedDock "$BUILT/Contents/MacOS/SpeedDock"
 cp App/Info.plist "$BUILT/Contents/Info.plist"
 codesign --force --sign "${SPEEDDOCK_SIGN_ID:--}" "$BUILT"
+if [[ "${1:-}" == "bundle" ]]; then exit 0; fi
 
 APP=/Applications/SpeedDock.app
 if [[ "${1:-}" == "run" || "${1:-}" == "debug" ]]; then
