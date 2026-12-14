@@ -89,6 +89,14 @@ final class DockTracker: NSObject {
     /// Called with the new layout and how long the panels should take to animate
     /// to it (0 = move immediately).
     var onChange: ((DockLayout?, TimeInterval) -> Void)?
+    /// Called with the Dock's icon list when its selected icon changes: the pointer
+    /// moved onto an icon, to another one, or off them (window previews use it).
+    var onSelectionChange: ((AXUIElement) -> Void)?
+
+    /// Where the Dock is now, as last published.
+    var currentLayout: DockLayout? { last }
+    /// The Dock's icon list.
+    var currentList: AXUIElement? { dockList }
 
     private static let dockBundleID = "com.apple.dock"
     /// How long to keep sampling after an event, and after the last observed change.
@@ -229,6 +237,7 @@ final class DockTracker: NSObject {
             MainActor.assumeIsolated {
                 debugLog("AX \(name)")
                 tracker.settle()
+                if name as String == kAXSelectedChildrenChangedNotification { tracker.selectionChanged() }
             }
         }
         if AXObserverCreate(pid, callback, &created) == .success, let obs = created {
@@ -239,6 +248,10 @@ final class DockTracker: NSObject {
         if debugEnabled { dumpDock() }
         installClickMonitor()
         settle()
+    }
+
+    fileprivate func selectionChanged() {
+        if let dockList { onSelectionChange?(dockList) }
     }
 
     // MARK: Clicks on the Dock
@@ -338,10 +351,13 @@ final class DockTracker: NSObject {
                       kAXMenuOpenedNotification, kAXMenuClosedNotification]
         }
         for name in names {
-            let r1 = AXObserverAddNotification(obs, app, name as CFString, refcon)
+            // Selection changes come from the list: registered on the Dock as well,
+            // each one would arrive twice.
+            let onListOnly = name == kAXSelectedChildrenChangedNotification && dockList != nil
+            let r1 = onListOnly ? .success : AXObserverAddNotification(obs, app, name as CFString, refcon)
             var r2 = AXError.success
             if let list = dockList { r2 = AXObserverAddNotification(obs, list, name as CFString, refcon) }
-            debugLog("register \(name): app \(r1.rawValue) list \(r2.rawValue)")
+            debugLog("register \(name): app \(onListOnly ? "skipped" : "\(r1.rawValue)") list \(r2.rawValue)")
         }
     }
 

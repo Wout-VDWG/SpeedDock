@@ -40,6 +40,7 @@ private func editMenu() -> NSMenu {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let tracker = DockTracker()
     private let panels = DockPanels()
+    private let previews = WindowPreviews()
     private lazy var leftRow = ModuleRow(in: panels.leftContent, side: .left)
     private lazy var rightRow = ModuleRow(in: panels.rightContent, side: .right)
     /// The modules currently in a panel. Unused ones aren't created at all.
@@ -48,7 +49,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var frames: [ModuleID: (width: NSLayoutConstraint, height: NSLayoutConstraint)] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        tracker.onChange = { [panels] layout, animation in panels.update(layout, animation: animation) }
+        tracker.onChange = { [panels, previews] layout, animation in
+            panels.update(layout, animation: animation)
+            if layout == nil { previews.close() }
+        }
+        tracker.onSelectionChange = { [previews] list in previews.dockSelectionChanged(in: list) }
+        previews.dockLayout = { [tracker] in tracker.currentLayout }
+        previews.dockList = { [tracker] in tracker.currentList }
         panels.onEdgeChange = { [unowned self] edge in
             leftRow.vertical = edge.isVertical
             rightRow.vertical = edge.isVertical
@@ -75,6 +82,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DebugHooks.shared.panelScroll = { [unowned self] side, points in
             (side == 0 ? leftRow : rightRow).debugScroll(by: points)
         }
+        DebugHooks.shared.preview = { [previews] bundleID in previews.debugShow(bundleID: bundleID) }
+        DebugHooks.shared.previewClose = { [previews] in previews.close() }
+        DebugHooks.shared.previewCloseCard = { [previews] index in previews.debugCloseCard(index) }
         DebugHooks.shared.install()
     }
 

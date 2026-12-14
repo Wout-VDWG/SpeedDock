@@ -52,9 +52,22 @@ coloured icons on tinted glass (bottom), among other combinations in Settings �
 
 ![The same panels in two styles: plain symbols on Dock glass, and coloured icons on red tinted glass](docs/images/styles.jpg)
 
-Settings › General also has a **Dock lock**, which stops the Dock from jumping to
-another display when the pointer pushes against that display's bottom edge, without having to
-turn off "Displays have separate Spaces" in System Settings.
+## Features
+
+Settings › Features has extras for the Dock itself. They're off until you turn them on,
+and nothing runs for one that's off.
+
+**Dock lock** stops the Dock from jumping to another display when the pointer pushes
+against that display's bottom edge, without having to turn off "Displays have separate
+Spaces" in System Settings.
+
+**Window previews** work like the Windows taskbar: rest the pointer on a running app in
+the Dock and its windows appear above the icon. Click one to bring that window forward,
+or its × (or a middle-click) to close it. Previews show the windows on the Spaces you're
+on, and minimized ones. Nothing watches the pointer: the Dock itself reports which icon
+is under it. Windows are captured only when a preview opens, scaled down to the size
+they're shown at, and dropped when it closes. So previews cost nothing until you use
+them, and opening one takes about 20 ms of processor time.
 
 ## Installing
 
@@ -111,14 +124,14 @@ tccutil reset Accessibility com.speeddock.SpeedDock
 
 SpeedDock asks for a permission only when something needs it. Accessibility is the
 one permission it asks for at first launch, because the panels can't work without
-it. Every other permission belongs to a single module and is asked for when you turn
-that module on in Settings. Each request first explains why it's needed. "Not Now"
-turns the module off again, and turning it back on asks again.
+it. Every other permission belongs to a single module or feature and is asked for when
+you turn it on in Settings. Each request first explains why it's needed. "Not Now"
+turns it off again, and turning it back on asks again.
 
 | Permission | Used by | Why |
 |---|---|---|
 | Accessibility | The panels, Window Presets, Clipboard | Reading the Dock's size and position is how the panels know where to go. Window Presets moves and resizes other apps' windows. Clipboard notices ⌘-key presses to know when to look for a new copy. |
-| Screen Recording | Magnifier | The loupe shows an enlarged image of the screen under the pointer. |
+| Screen Recording | Magnifier, Window previews | The loupe shows an enlarged image of the screen under the pointer. Window previews show a small picture of each window; without the permission they show the app's icon instead. |
 | Paste from Other Apps | Clipboard | Keeping a history means reading the clipboard after each copy. Copies that password managers mark as secret are skipped, and the history is never written to disk. |
 | Full Disk Access | Touch Screen | See below. |
 | Automation (System Events) | Appearance | Only a fallback for if a future macOS removes the call SpeedDock normally uses. As long as that call exists, you won't see this request. |
@@ -161,6 +174,7 @@ SpeedDock keeps working.
 | Touch Screen | UniversalAccess's `UASidecarTouchDisableManager`. |
 | Lock Screen | `SACLockScreenImmediate` from the login framework. |
 | Dock lock | The Dock's hidden `allow-display-switching` preference. |
+| Window previews | SkyLight's `CGSHWCaptureWindowList`, which captures one window by its number without listing every window first, and `_AXUIElementGetWindow`, which finds that number. Without them the previews show the app's icon instead of a picture. |
 
 Because of these, and because SpeedDock needs Accessibility, it can't be sandboxed or
 distributed through the Mac App Store.
@@ -197,6 +211,9 @@ For reference, tools like [DockAnchor](https://github.com/bwya77/DockAnchor) use
 
 Logo Light follows the approach of [LogoLight](https://github.com/jaxmef/LogoLight)
 (MIT) for driving the lid logo.
+
+Window previews were inspired by [DockDoor](https://github.com/ejbills/DockDoor). SpeedDock
+shares no code with it.
 
 SpeedDock isn't affiliated with or endorsed by Apple.
 

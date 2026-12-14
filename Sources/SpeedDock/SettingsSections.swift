@@ -594,6 +594,58 @@ final class PriorityRow: NSView {
     }
 }
 
+// MARK: - Features
+
+/// Extras for the Dock itself. Each one is off until you turn it on, and nothing
+/// runs for one that's off.
+final class FeaturesSection: SettingsSection {
+    private let previews = NSSwitch()
+    private let delay = NSPopUpButton()
+
+    init() {
+        super.init(title: "Features", subtitle: "Extras for the Dock itself. Nothing runs for a feature that's off.")
+        let width = Self.contentWidth
+
+        // Dock
+        let dockLock = NSSwitch()
+        dockLock.state = DockLock.isOn ? .on : .off
+        OptionsUI.bind(dockLock) { [unowned dockLock] in DockLock.setOn(dockLock.state == .on) }
+        addGroup("Dock", [
+            OptionsUI.row("Lock the Dock to one display",
+                          detail: "Stops the Dock from moving to another display when the pointer pushes against that display's bottom edge, so Displays have separate Spaces can stay on. Uses the Dock's own hidden setting; the Dock restarts once when you change this.",
+                          dockLock, width: width),
+        ], note: NSScreen.screensHaveSeparateSpaces ? nil
+            : "Displays have separate Spaces is off (Desktop & Dock), so macOS already keeps the Dock on the main display. This setting takes effect once you turn that back on and log out.")
+
+        // Window previews
+        previews.state = WindowPreviewPrefs.isOn ? .on : .off
+        OptionsUI.bind(previews) { [unowned self] in
+            var on = previews.state == .on
+            if on && !ModulePermissions.allowWindowPreviews() {
+                on = false
+                previews.state = .off
+            }
+            WindowPreviewPrefs.isOn = on
+            delay.isEnabled = on
+        }
+        delay.addItems(withTitles: PreviewDelay.allCases.map(\.title))
+        delay.selectItem(at: PreviewDelay.allCases.firstIndex(of: WindowPreviewPrefs.delay)!)
+        delay.isEnabled = WindowPreviewPrefs.isOn
+        OptionsUI.bind(delay) { [unowned self] in
+            WindowPreviewPrefs.delay = PreviewDelay.allCases[delay.indexOfSelectedItem]
+        }
+        addGroup("Window Previews", [
+            OptionsUI.row("Show window previews",
+                          detail: "Rest the pointer on a running app in the Dock to see its windows. Click one to bring it forward, or its × to close it. Shows the windows on the Spaces you're on, and minimized ones. Pictures need Screen Recording.",
+                          previews, width: width),
+            OptionsUI.row("Delay", detail: "How long the pointer rests on an icon before the previews appear.",
+                          delay, width: width),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
 // MARK: - General
 
 final class GeneralSection: SettingsSection {
@@ -601,7 +653,7 @@ final class GeneralSection: SettingsSection {
     private let colorWell = NSColorWell(style: .minimal)
 
     init() {
-        super.init(title: "General", subtitle: "How SpeedDock starts, looks and scrolls, and where the Dock stays.")
+        super.init(title: "General", subtitle: "How SpeedDock starts, looks and scrolls.")
         let width = Self.contentWidth
 
         // Startup
@@ -620,17 +672,6 @@ final class GeneralSection: SettingsSection {
                 : "Only the copy in the Applications folder can open at login.", loginSwitch, width: width),
             OptionsUI.row("Version", version, width: width),
         ])
-
-        // Dock
-        let dockLock = NSSwitch()
-        dockLock.state = DockLock.isOn ? .on : .off
-        OptionsUI.bind(dockLock) { [unowned dockLock] in DockLock.setOn(dockLock.state == .on) }
-        addGroup("Dock", [
-            OptionsUI.row("Lock the Dock to one display",
-                          detail: "Stops the Dock from moving to another display when the pointer pushes against that display's bottom edge, so Displays have separate Spaces can stay on. Uses the Dock's own hidden setting; the Dock restarts once when you change this.",
-                          dockLock, width: width),
-        ], note: NSScreen.screensHaveSeparateSpaces ? nil
-            : "Displays have separate Spaces is off (Desktop & Dock), so macOS already keeps the Dock on the main display. This setting takes effect once you turn that back on and log out.")
 
         // Style
         let style = Self.popup(ModuleStyle.allCases.map(\.title), selected: ModuleStyle.allCases.firstIndex(of: PanelPrefs.moduleStyle)!) {
@@ -675,23 +716,6 @@ final class GeneralSection: SettingsSection {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    /// A heading and a group of rows, with an optional note under the group.
-    private func addGroup(_ title: String, _ rows: [NSView], note: String? = nil) {
-        let heading = Self.heading(title)
-        stack.addArrangedSubview(heading)
-        stack.setCustomSpacing(8, after: heading)
-        let group = OptionsUI.group(rows, width: nil)
-        addFullWidth(group)
-        var last: NSView = group
-        if let note {
-            stack.setCustomSpacing(6, after: group)
-            let caption = Self.caption(note)
-            stack.addArrangedSubview(caption)
-            last = caption
-        }
-        stack.setCustomSpacing(22, after: last)
-    }
 
     private static func popup(_ titles: [String], selected: Int, _ changed: @escaping (Int) -> Void) -> NSPopUpButton {
         let popup = NSPopUpButton()

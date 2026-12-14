@@ -81,8 +81,34 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.press"), object: nil)
         center.addObserver(self, selector: #selector(hidePanelsNow(_:)),
                            name: NSNotification.Name("com.speeddock.debug.hidepanels"), object: nil)
+        center.addObserver(self, selector: #selector(previewNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.preview"), object: nil)
+        center.addObserver(self, selector: #selector(previewCloseNow),
+                           name: NSNotification.Name("com.speeddock.debug.previewclose"), object: nil)
+        center.addObserver(self, selector: #selector(previewCloseCardNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.previewclosecard"), object: nil)
     }
 
+    /// Set by the app: opens the window previews of a running app (userInfo
+    /// `["bundle": …]`) as if the pointer rested on its Dock icon, without moving the
+    /// pointer. The panel's window number is logged, for `screencapture -l`.
+    var preview: ((String) -> Void)?
+    var previewClose: (() -> Void)?
+
+    @objc private func previewNow(_ note: Notification) {
+        guard let bundleID = note.userInfo?["bundle"] as? String else { return }
+        preview?(bundleID)
+    }
+
+    @objc private func previewCloseNow() { previewClose?() }
+
+    /// Presses the × on a card of the open preview (userInfo `["index": …]`): closes
+    /// that window. Only for windows of a test app.
+    var previewCloseCard: ((Int) -> Void)?
+
+    @objc private func previewCloseCardNow(_ note: Notification) {
+        previewCloseCard?((note.userInfo?["index"] as? NSNumber)?.intValue ?? 0)
+    }
 
     /// Set by the app: takes the panels off screen for `seconds`, as when the Dock hides.
     var hidePanels: ((TimeInterval) -> Void)?

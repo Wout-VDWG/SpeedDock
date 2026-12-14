@@ -106,13 +106,14 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 enum SettingsPane: String, CaseIterable {
-    case modules, panels, priority, general
+    case modules, panels, priority, features, general
 
     var title: String {
         switch self {
         case .modules: "Modules"
         case .panels: "Panels"
         case .priority: "Priority"
+        case .features: "Features"
         case .general: "General"
         }
     }
@@ -122,6 +123,7 @@ enum SettingsPane: String, CaseIterable {
         case .modules: "square.grid.2x2.fill"
         case .panels: "rectangle.split.3x1.fill"
         case .priority: "list.number"
+        case .features: "sparkles"
         case .general: "gearshape.fill"
         }
     }
@@ -131,6 +133,7 @@ enum SettingsPane: String, CaseIterable {
         case .modules: .systemPurple
         case .panels: .systemBlue
         case .priority: .systemOrange
+        case .features: .systemPink
         case .general: .systemGray
         }
     }
@@ -141,6 +144,7 @@ enum SettingsPane: String, CaseIterable {
         case .modules: ModulesSection()
         case .panels: PanelsSection()
         case .priority: PrioritySection()
+        case .features: FeaturesSection()
         case .general: GeneralSection()
         }
     }
@@ -303,6 +307,23 @@ class SettingsSection: NSView {
     func addFullWidth(_ view: NSView) {
         stack.addArrangedSubview(view)
         view.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+    }
+
+    /// A heading and a group of rows, with an optional note under the group.
+    func addGroup(_ title: String, _ rows: [NSView], note: String? = nil) {
+        let heading = Self.heading(title)
+        stack.addArrangedSubview(heading)
+        stack.setCustomSpacing(8, after: heading)
+        let group = OptionsUI.group(rows, width: nil)
+        addFullWidth(group)
+        var last: NSView = group
+        if let note {
+            stack.setCustomSpacing(6, after: group)
+            let caption = Self.caption(note)
+            stack.addArrangedSubview(caption)
+            last = caption
+        }
+        stack.setCustomSpacing(22, after: last)
     }
 
     /// Wrapping text rewraps to the current width as the window resizes.

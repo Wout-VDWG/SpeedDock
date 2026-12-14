@@ -72,6 +72,23 @@ enum ModulePermissions {
         }
     }
 
+    /// Settings › Features › Window previews: the pictures need Screen Recording.
+    /// False when the user chose Not Now, which turns the previews back off.
+    static func allowWindowPreviews() -> Bool {
+        if CGPreflightScreenCaptureAccess() { return true }
+        return explain(title: "Window previews need Screen Recording",
+                       text: """
+                       Each preview shows a small picture of the window, so SpeedDock needs to see \
+                       the screen. Pictures are taken when a preview opens, kept only while it's \
+                       open, and never saved or sent anywhere.
+
+                       Turn on SpeedDock under Privacy & Security › Screen & System Audio Recording.
+                       """,
+                       settings: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture",
+                       // Makes macOS list SpeedDock in that pane.
+                       before: { _ = CGRequestScreenCaptureAccess() })
+    }
+
     /// macOS has no call that says whether an app has Full Disk Access. Opening a
     /// file only Full Disk Access can read tells: a privacy database. Not every
     /// macOS version has each one, so a missing file moves on to the next. If none
