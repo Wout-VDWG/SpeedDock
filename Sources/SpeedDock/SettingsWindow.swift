@@ -7,7 +7,7 @@ import AppKit
 @MainActor
 final class SettingsWindowController: NSObject, NSWindowDelegate {
     private static let lastPaneKey = "settingsPane"
-    private static let sidebarWidth: CGFloat = 200
+    private static let sidebarWidth: CGFloat = 220
     private static let height: CGFloat = 600
     private static var current: SettingsWindowController?
 
@@ -53,17 +53,42 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
         ModuleOptionsSheet.present(id, over: window)
     }
 
+    /// Opens the New Layout sheet, with `apps` already ticked, and shows the new
+    /// layout once it's made.
+    static func showNewLayout(apps: [String] = [], behindOtherWindows: Bool = false) {
+        show(behindOtherWindows: behindOtherWindows)
+        guard let controller = current, controller.window.attachedSheet == nil else { return }
+        NewLayoutSheet.present(over: controller.window, apps: apps) { id in
+            show(pane: .layout(id), behindOtherWindows: behindOtherWindows)
+        }
+    }
+
+    /// Opens the Add Apps sheet for `target` (nil: pick the layout in the sheet).
+    static func showAddApps(target: String?) {
+        guard let window = current?.window, window.attachedSheet == nil else { return }
+        AddAppsSheet.present(over: window, target: target)
+    }
+
+    /// Debug only: shows a tab of the layout page that's open (0 Modules, 1 Priority).
+    static func selectLayoutTab(_ index: Int) {
+        (current?.detail.current as? LayoutSection)?.selectTab(index)
+    }
+
+    /// The pane showing now (for the debug hooks).
+    static var currentPane: SettingsPane? { current?.sidebar.selected }
+
     private let window: SettingsWindow
     private let sidebar: SettingsSidebar
     private let detail = SettingsDetail()
 
     private override init() {
-        let size = NSSize(width: Self.sidebarWidth + PanelsSection.width, height: Self.height)
+        let size = NSSize(width: Self.sidebarWidth + LayoutSection.width, height: Self.height)
         window = SettingsWindow(contentRect: NSRect(origin: .zero, size: size),
                                 styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
                                 backing: .buffered, defer: false)
-        let saved = UserDefaults.standard.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init(rawValue:))
-        sidebar = SettingsSidebar(selected: saved ?? .modules)
+        let saved = UserDefaults.standard.string(forKey: Self.lastPaneKey).flatMap(SettingsPane.init(key:))
+            .flatMap { $0.exists ? $0 : nil }
+        sidebar = SettingsSidebar(selected: saved ?? .layout(NamedLayout.defaultID))
         super.init()
 
         // Like Finder: a toolbar-height title bar that blends into the content, and
@@ -91,9 +116,13 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 
         sidebar.onSelect = { [unowned self] pane in
             detail.show(pane)
-            UserDefaults.standard.set(pane.rawValue, forKey: Self.lastPaneKey)
+            UserDefaults.standard.set(pane.key, forKey: Self.lastPaneKey)
         }
-        detail.show(saved ?? .modules)
+        sidebar.onNewLayout = { [unowned self] in
+            guard window.attachedSheet == nil else { return }
+            NewLayoutSheet.present(over: window) { [unowned self] id in select(.layout(id)) }
+        }
+        detail.show(sidebar.selected)
     }
 
     private func select(_ pane: SettingsPane) {
@@ -105,45 +134,47 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-enum SettingsPane: String, CaseIterable {
-    case modules, panels, priority, features, general
+/// A page of Settings. Layout pages come and go with the layouts.
+enum SettingsPane: Hashable {
+    case perApp
+    case layout(String)
+    case features, general
 
-    var title: String {
+    /// For saving the last page shown, and for the debug hooks.
+    var key: String {
         switch self {
-        case .modules: "Modules"
-        case .panels: "Panels"
-        case .priority: "Priority"
-        case .features: "Features"
-        case .general: "General"
+        case .perApp: "perApp"
+        case .layout(let id): "layout:\(id)"
+        case .features: "features"
+        case .general: "general"
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .modules: "square.grid.2x2.fill"
-        case .panels: "rectangle.split.3x1.fill"
-        case .priority: "list.number"
-        case .features: "sparkles"
-        case .general: "gearshape.fill"
+    init?(key: String) {
+        switch key {
+        case "perApp": self = .perApp
+        case "features": self = .features
+        case "general": self = .general
+        // The pages the Layout page replaced.
+        case "modules", "panels", "priority": self = .layout(NamedLayout.defaultID)
+        default:
+            guard key.hasPrefix("layout:") else { return nil }
+            self = .layout(String(key.dropFirst("layout:".count)))
         }
     }
 
-    var color: NSColor {
-        switch self {
-        case .modules: .systemPurple
-        case .panels: .systemBlue
-        case .priority: .systemOrange
-        case .features: .systemPink
-        case .general: .systemGray
-        }
+    /// False for the page of a layout that's gone.
+    @MainActor
+    var exists: Bool {
+        guard case .layout(let id) = self else { return true }
+        return ModuleSettings.shared.named(id) != nil
     }
 
     @MainActor
     func makeSection() -> SettingsSection {
         switch self {
-        case .modules: ModulesSection()
-        case .panels: PanelsSection()
-        case .priority: PrioritySection()
+        case .perApp: PerAppSection()
+        case .layout(let id): LayoutSection(layoutID: id)
         case .features: FeaturesSection()
         case .general: GeneralSection()
         }
@@ -166,11 +197,25 @@ final class SettingsWindow: NSWindow {
 
 // MARK: - Sidebar
 
-/// The section list.
+/// The page list: Per-App Layouts and the layouts under Panels, then Features and
+/// General. It changes as layouts are added, renamed or removed, and when per-app
+/// layouts are turned on or off.
 final class SettingsSidebar: NSViewController, NSTableViewDataSource, NSTableViewDelegate {
     var onSelect: ((SettingsPane) -> Void)?
+    var onNewLayout: (() -> Void)?
     private let table = NSTableView()
-    private var selected: SettingsPane
+    private(set) var selected: SettingsPane
+    private var rows: [Row] = []
+
+    private enum Row: Equatable {
+        case header(String)
+        case pane(SettingsPane)
+        case newLayout
+
+        var pane: SettingsPane? {
+            if case .pane(let pane) = self { pane } else { nil }
+        }
+    }
 
     init(selected: SettingsPane) {
         self.selected = selected
@@ -184,7 +229,7 @@ final class SettingsSidebar: NSViewController, NSTableViewDataSource, NSTableVie
         table.headerView = nil
         table.style = .sourceList
         table.rowSizeStyle = .custom
-        table.rowHeight = 34
+        table.floatsGroupRows = false
         table.backgroundColor = .clear
         table.dataSource = self
         table.delegate = self
@@ -198,45 +243,194 @@ final class SettingsSidebar: NSViewController, NSTableViewDataSource, NSTableVie
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        reload()
+        for name in [ModuleSettings.didChange, ModuleSettings.activeDidChange] {
+            NotificationCenter.default.addObserver(self, selector: #selector(reload), name: name, object: nil)
+        }
+    }
+
+    @objc private func reload() {
+        let settings = ModuleSettings.shared
+        rows = [.header("Panels"), .pane(.perApp), .header("Layouts")]
+            + settings.layouts.map { .pane(.layout($0.id)) }
+            + [.newLayout, .header("SpeedDock"), .pane(.features), .pane(.general)]
         table.reloadData()
+        // The page shown may be gone (its layout deleted).
+        if !selected.exists {
+            selected = .layout(NamedLayout.defaultID)
+            onSelect?(selected)
+        }
         select(selected)
     }
 
     func select(_ pane: SettingsPane) {
-        guard let row = SettingsPane.allCases.firstIndex(of: pane) else { return }
+        guard let row = rows.firstIndex(of: .pane(pane)) else { return }
         table.selectRowIndexes([row], byExtendingSelection: false)
+        table.scrollRowToVisible(row)
     }
 
-    func numberOfRows(in tableView: NSTableView) -> Int { SettingsPane.allCases.count }
+    func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
+
+    func tableView(_ tableView: NSTableView, isGroupRow row: Int) -> Bool {
+        if case .header = rows[row] { true } else { false }
+    }
+
+    func tableView(_ tableView: NSTableView, heightOfRow row: Int) -> CGFloat {
+        switch rows[row] {
+        case .header: row == 0 ? 26 : 30
+        case .pane(.layout(let id)) where !(ModuleSettings.shared.named(id)?.apps.isEmpty ?? true)
+                                          || id == NamedLayout.defaultID: 40
+        default: 34
+        }
+    }
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
-        let pane = SettingsPane.allCases[row]
-        let icon = SymbolTile(symbol: pane.symbol, color: pane.color, size: 22)
-        let label = NSTextField(labelWithString: pane.title)
+        switch rows[row] {
+        case .header(let title):
+            let label = NSTextField(labelWithString: title)
+            label.font = .systemFont(ofSize: 11, weight: .semibold)
+            label.textColor = .secondaryLabelColor
+            return Self.cell([label], inset: 2)
+        case .newLayout:
+            let tile = SymbolTile(symbol: "plus", color: .tertiaryLabelColor, size: 22, style: .simple)
+            let label = NSTextField(labelWithString: "New Layout…")
+            label.font = .systemFont(ofSize: 13)
+            label.textColor = .secondaryLabelColor
+            return Self.cell([tile, label])
+        case .pane(let pane):
+            return paneCell(pane)
+        }
+    }
+
+    private func paneCell(_ pane: SettingsPane) -> NSView {
+        let label = NSTextField(labelWithString: "")
         label.font = .systemFont(ofSize: 13)
-        let stack = NSStackView(views: [icon, label])
+        label.lineBreakMode = .byTruncatingTail
+        switch pane {
+        case .perApp:
+            label.stringValue = "Per-App Layouts"
+            return Self.cell([SymbolTile(symbol: "app.connected.to.app.below.fill", color: .systemTeal, size: 22),
+                              label])
+        case .features, .general:
+            label.stringValue = pane == .features ? "Features" : "General"
+            return Self.cell([SymbolTile(symbol: pane == .features ? "sparkles" : "gearshape.fill",
+                                         color: pane == .features ? .systemPink : .systemGray, size: 22), label])
+        case .layout(let id):
+            let settings = ModuleSettings.shared
+            let tile = SymbolTile(symbol: "square.grid.2x2.fill", color: .systemPurple, size: 22)
+            guard let layout = settings.named(id) else { return Self.cell([tile, label]) }
+            label.stringValue = layout.name
+            // The apps that use it: "All other apps" for Default.
+            var text: NSView = label
+            if layout.isDefault || !layout.apps.isEmpty {
+                let apps = NSTextField(labelWithString: layout.isDefault ? "All other apps" : Self.appList(layout.apps))
+                apps.font = .systemFont(ofSize: 11)
+                apps.textColor = .secondaryLabelColor
+                apps.lineBreakMode = .byTruncatingTail
+                let stack = NSStackView(views: [label, apps])
+                stack.orientation = .vertical
+                stack.alignment = .leading
+                stack.spacing = 0
+                stack.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+                text = stack
+            }
+            var views: [NSView] = [tile, text, NSView()]
+            if settings.activeID == id && !settings.named.isEmpty {
+                let dot = Dot(color: .controlAccentColor)
+                dot.toolTip = "Showing in the panels now"
+                views.append(dot)
+            }
+            return Self.cell(views)
+        }
+    }
+
+    /// "Xcode, Terminal, Cursor".
+    static func appList(_ apps: [String]) -> String {
+        apps.map { AppInfo.lookUp($0).name }.joined(separator: ", ")
+    }
+
+    private static func cell(_ views: [NSView], inset: CGFloat = 4) -> NSView {
+        let stack = NSStackView(views: views)
         stack.spacing = 8
+        stack.alignment = .centerY
         stack.translatesAutoresizingMaskIntoConstraints = false
         let cell = NSTableCellView()
         cell.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: 4),
+            stack.leadingAnchor.constraint(equalTo: cell.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: cell.trailingAnchor, constant: -6),
             stack.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
         ])
         return cell
     }
 
-    /// Always one section selected.
+    /// Always one page selected; headers can't be, and New Layout… opens its sheet.
     func tableView(_ tableView: NSTableView, selectionIndexesForProposedSelection proposed: IndexSet) -> IndexSet {
-        proposed.isEmpty ? tableView.selectedRowIndexes : proposed
+        guard let row = proposed.first, rows.indices.contains(row) else { return tableView.selectedRowIndexes }
+        switch rows[row] {
+        case .pane: return proposed
+        case .newLayout:
+            DispatchQueue.main.async { [weak self] in self?.onNewLayout?() }
+            return tableView.selectedRowIndexes
+        case .header: return tableView.selectedRowIndexes
+        }
     }
 
     func tableViewSelectionDidChange(_ notification: Notification) {
-        guard table.selectedRow >= 0 else { return }
-        let pane = SettingsPane.allCases[table.selectedRow]
-        guard pane != selected else { return }
+        guard rows.indices.contains(table.selectedRow), let pane = rows[table.selectedRow].pane,
+              pane != selected else { return }
         selected = pane
         onSelect?(pane)
+    }
+}
+
+/// A small rounded label in the accent colour ("Showing now").
+final class Badge: NSView {
+    init(_ text: String) {
+        super.init(frame: .zero)
+        let label = NSTextField(labelWithString: text)
+        label.font = .systemFont(ofSize: 11, weight: .semibold)
+        label.textColor = .controlAccentColor
+        label.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(label)
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            label.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            label.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+        ])
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.controlAccentColor.withAlphaComponent(0.15).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: bounds.height / 2, yRadius: bounds.height / 2).fill()
+    }
+}
+
+/// A coloured dot: the layout showing in the panels now.
+final class Dot: NSView {
+    private let color: NSColor
+
+    init(color: NSColor, size: CGFloat = 8) {
+        self.color = color
+        super.init(frame: NSRect(x: 0, y: 0, width: size, height: size))
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: size),
+            heightAnchor.constraint(equalToConstant: size),
+        ])
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        color.setFill()
+        NSBezierPath(ovalIn: bounds).fill()
     }
 }
 
@@ -245,7 +439,7 @@ final class SettingsSidebar: NSViewController, NSTableViewDataSource, NSTableVie
 /// Shows the selected section. Sections are built the first time they're shown.
 final class SettingsDetail: NSViewController {
     private var sections: [SettingsPane: SettingsSection] = [:]
-    private var current: NSView?
+    private(set) var current: NSView?
 
     init() { super.init(nibName: nil, bundle: nil) }
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
@@ -253,6 +447,8 @@ final class SettingsDetail: NSViewController {
     override func loadView() { view = NSView() }
 
     func show(_ pane: SettingsPane) {
+        // Pages of deleted layouts.
+        for key in sections.keys where !key.exists && key != pane { sections[key] = nil }
         let section = sections[pane] ?? pane.makeSection()
         sections[pane] = section
         guard section !== current else { return }
@@ -269,15 +465,17 @@ final class SettingsDetail: NSViewController {
     }
 }
 
-/// A settings section: a large title and a line of explanation, then its content.
+/// A settings section: a large title, then its content.
 class SettingsSection: NSView {
     static let inset: CGFloat = 28
     /// Width available to the content at the window's smallest size.
-    static var contentWidth: CGFloat { PanelsSection.width - 2 * inset }
+    static var contentWidth: CGFloat { LayoutSection.width - 2 * inset }
 
     let stack = NSStackView()
+    let titleLabel = NSTextField(labelWithString: "")
 
-    init(title: String, subtitle: String) {
+    /// `accessories` go at the right end of the title's line.
+    init(title: String, accessories: [NSView] = []) {
         super.init(frame: .zero)
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -293,12 +491,20 @@ class SettingsSection: NSView {
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.inset),
         ])
 
-        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.stringValue = title
         titleLabel.font = .systemFont(ofSize: 22, weight: .bold)
-        stack.addArrangedSubview(titleLabel)
-        let subtitleLabel = Self.caption(subtitle, size: 12)
-        stack.addArrangedSubview(subtitleLabel)
-        stack.setCustomSpacing(20, after: subtitleLabel)
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        if accessories.isEmpty {
+            stack.addArrangedSubview(titleLabel)
+            stack.setCustomSpacing(18, after: titleLabel)
+        } else {
+            let header = NSStackView(views: [titleLabel, NSView()] + accessories)
+            header.alignment = .centerY
+            header.spacing = 8
+            addFullWidth(header)
+            stack.setCustomSpacing(18, after: header)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }

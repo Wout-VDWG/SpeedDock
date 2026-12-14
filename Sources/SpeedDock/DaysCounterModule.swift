@@ -265,7 +265,7 @@ final class DaysCounterModule: NSObject, PanelModule, NSMenuDelegate, NSTextFiel
         return OptionsUI.group([
             OptionsUI.row("Date", detail: "Before it, the module counts the days left; after it, the days since.",
                           picker),
-            OptionsUI.row("Name", detail: "Shown at Large and in the tooltip.", name),
+            OptionsUI.row("Name", name),
         ])
     }
 }

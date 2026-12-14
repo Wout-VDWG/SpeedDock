@@ -3,7 +3,7 @@ import AppKit
 /// Opens Settings on a module's options (from a module's right-click menu).
 @MainActor
 func openOptions(for id: ModuleID) {
-    SettingsWindowController.show(pane: .modules)
+    SettingsWindowController.show(pane: .layout(ModuleSettings.shared.activeID))
     SettingsWindowController.showOptions(id)
 }
 
@@ -323,7 +323,7 @@ final class ColorPickerModule: NSObject, PanelModule, NSMenuDelegate {
 
     static func makeOptionsView() -> NSView {
         OptionsUI.group([
-            OptionsUI.row("Copy as", detail: "How a picked colour is copied, e.g. #3A7BFF.",
+            OptionsUI.row("Copy as",
                           OptionsUI.choice(formatKey, Format.allCases.map { ($0.title, $0.rawValue) },
                                            default: Format.hex.rawValue, module: .colorPicker)),
         ])

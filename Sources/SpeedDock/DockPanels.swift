@@ -357,6 +357,7 @@ final class PanelMenu: NSObject {
 
     func makeMenu() -> NSMenu {
         let menu = NSMenu()
+        addLayoutItems(to: menu)
         let settings = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
         settings.target = self
         menu.addItem(settings)
@@ -367,6 +368,40 @@ final class PanelMenu: NSObject {
 
     @objc private func openSettings() {
         SettingsWindowController.show()
+    }
+
+    /// Which layout is showing (once there's more than Default), a submenu to give the
+    /// app in front a layout (panels don't take focus, so it's still in front), and a
+    /// way to edit the layout showing.
+    private func addLayoutItems(to menu: NSMenu) {
+        let settings = ModuleSettings.shared
+        let active = settings.active
+        if !settings.named.isEmpty {
+            let showing = NSMenuItem(title: "Showing: \(active.name)", action: nil, keyEquivalent: "")
+            showing.isEnabled = false
+            menu.addItem(showing)
+        }
+        if let app = LayoutSwitcher.shared.frontApp, let bundleID = app.bundleIdentifier {
+            let name = app.localizedName ?? bundleID
+            let current = settings.layoutID(forApp: bundleID) ?? NamedLayout.defaultID
+            let submenu = NSMenu()
+            for layout in settings.layouts {
+                submenu.addItem(ActionMenuItem(layout.name, checked: layout.id == current) {
+                    settings.assign(app: bundleID, to: layout.isDefault ? nil : layout.id)
+                })
+            }
+            submenu.addItem(.separator())
+            submenu.addItem(ActionMenuItem("New Layout…") {
+                SettingsWindowController.showNewLayout(apps: [bundleID])
+            })
+            let item = NSMenuItem(title: "Layout for \(name)", action: nil, keyEquivalent: "")
+            item.submenu = submenu
+            menu.addItem(item)
+        }
+        menu.addItem(ActionMenuItem("Edit “\(active.name)”…") {
+            SettingsWindowController.show(pane: .layout(active.id))
+        })
+        menu.addItem(.separator())
     }
 }
 

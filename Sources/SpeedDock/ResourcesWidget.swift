@@ -238,7 +238,7 @@ final class ResourcesWidget: NSObject, PanelModule, NSMenuDelegate {
 
     static func makeOptionsView() -> NSView {
         OptionsUI.group([
-            OptionsUI.row("Update every", detail: "Nothing is measured while it's out of view.",
+            OptionsUI.row("Update every",
                           OptionsUI.choice(intervalKey, [1, 2, 5, 10].map { ("\($0) s", "\($0)") },
                                            default: "\(defaultInterval)", module: .resources, asInt: true)),
         ])

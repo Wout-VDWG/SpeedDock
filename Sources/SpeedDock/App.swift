@@ -72,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for name in [ModuleSettings.didChange, PanelModules.becameIdle] {
             NotificationCenter.default.addObserver(self, selector: #selector(applyModuleLayout), name: name, object: nil)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(layoutSwitched),
+                                               name: ModuleSettings.activeDidChange, object: nil)
+        LayoutSwitcher.shared.start()
         LoginItem.enableOnFirstRun()
         DebugHooks.shared.squeeze = { [unowned self] points in
             leftRow.squeeze = points
@@ -104,7 +107,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let right = shown(layout.right, on: layout.rightOn, row: rightRow)
         let shown = Set(left + right)
         for (id, module) in modules where !shown.contains(id) {
-            let turnedOff = layout.shownSide(of: id) == nil
+            // Missing from the layout showing but on in another one: out of sight,
+            // like a module out of room, so it keeps what it's doing.
+            let turnedOff = layout.shownSide(of: id) == nil && !ModuleSettings.shared.isInUse(id)
             // Out of room but busy (Keep Awake on, the loupe open): unloaded once idle.
             guard turnedOff || module.canUnload else { continue }
             module.shutDown(turnedOff ? .turnedOff : .outOfRoom)
@@ -118,6 +123,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                      size: ids.reduce(0) { $0 + layout.size(of: $1) })
         }
         debugLog("modules loaded: \(modules.keys.map(\.rawValue).sorted())")
+    }
+
+    /// Counts layout switches, so a fade that's overtaken by the next switch doesn't
+    /// bring the panels back in the middle of it.
+    private var switchCount = 0
+
+    /// The panels switched to another layout (the app in front changed): the modules
+    /// fade out, the new ones are put in, and they fade in.
+    @objc private func layoutSwitched() {
+        switchCount += 1
+        let count = switchCount
+        let contents = [panels.leftContent, panels.rightContent]
+        guard LayoutPrefs.animate else { return applyModuleLayout() }
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.12
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            for content in contents { content.animator().alphaValue = 0 }
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, count == self.switchCount else { return }
+                self.applyModuleLayout()
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0.18
+                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    for content in contents { content.animator().alphaValue = 1 }
+                }
+            }
+        })
     }
 
     /// Settings › General changed: scrolling, background or module style (buttons

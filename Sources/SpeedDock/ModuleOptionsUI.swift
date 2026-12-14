@@ -8,8 +8,9 @@ enum OptionsUI {
     static let width: CGFloat = 400
 
     /// Rows stacked top to bottom, separated by dividers, in a rounded group.
-    /// `width` nil lets the group take whatever width it's given.
-    static func group(_ rows: [NSView], width: CGFloat? = OptionsUI.width) -> NSView {
+    /// `width` nil lets the group take whatever width it's given. `dividerInset`
+    /// lines the dividers up with the rows' text.
+    static func group(_ rows: [NSView], width: CGFloat? = OptionsUI.width, dividerInset: CGFloat = 14) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.spacing = 0
@@ -18,7 +19,7 @@ enum OptionsUI {
                 let line = NSBox()
                 line.boxType = .separator
                 let holder = NSStackView(views: [line])
-                holder.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+                holder.edgeInsets = NSEdgeInsets(top: 0, left: dividerInset, bottom: 0, right: 14)
                 stack.addArrangedSubview(holder)
                 holder.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
             }
@@ -270,14 +271,7 @@ enum ModuleOptionsSheet {
         let icon = SymbolTile(symbol: id.symbol, color: id.color, size: 36)
         let title = NSTextField(labelWithString: id.title)
         title.font = .systemFont(ofSize: 15, weight: .semibold)
-        let summary = NSTextField(labelWithString: id.summary)
-        summary.font = .systemFont(ofSize: 12)
-        summary.textColor = .secondaryLabelColor
-        let titles = NSStackView(views: [title, summary])
-        titles.orientation = .vertical
-        titles.alignment = .leading
-        titles.spacing = 2
-        let header = NSStackView(views: [icon, titles])
+        let header = NSStackView(views: [icon, title])
         header.spacing = 12
 
         let done = NSButton(title: "Done", target: nil, action: nil)

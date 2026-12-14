@@ -175,7 +175,7 @@ final class AppearanceModule: NSObject, PanelModule, NSMenuDelegate {
 
     static func makeOptionsView() -> NSView {
         OptionsUI.group([
-            OptionsUI.row("Click switches", detail: "Right-click always offers all three.",
+            OptionsUI.row("Click switches",
                           OptionsUI.choice(clickKey, Click.allCases.map { ($0.title, $0.rawValue) },
                                            default: Click.cycle.rawValue, module: .appearance)),
         ])

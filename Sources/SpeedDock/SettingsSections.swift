@@ -1,93 +1,5 @@
 import AppKit
 
-// MARK: - Modules
-
-/// Every module, grouped by `ModuleCategory`, with an on/off switch, a size for those
-/// that come in more than one, and an Options button for those with options.
-final class ModulesSection: SettingsSection {
-    private var switches: [ModuleID: NSSwitch] = [:]
-    private var sizes: [ModuleID: NSPopUpButton] = [:]
-    private var settings: ModuleSettings { .shared }
-
-    init() {
-        super.init(title: "Modules",
-                   subtitle: "Turn modules on or off. Modules that are on appear in the panels. A few come in more than one size.")
-        addFullWidth(SettingsList(groups: ModuleCategory.allCases.map { ($0.title, $0.modules.map(row(for:))) }))
-        reload()
-        NotificationCenter.default.addObserver(self, selector: #selector(reload),
-                                               name: ModuleSettings.didChange, object: nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    @objc private func reload() {
-        for (id, control) in switches {
-            let on = settings.layout.side(of: id) != nil
-            control.state = on ? .on : .off
-            // Missing hardware: can't be turned on, but one that's on can be turned off.
-            control.isEnabled = on || id.isSupported
-        }
-        for (id, popup) in sizes {
-            popup.selectItem(at: id.sizes.firstIndex(of: settings.layout.size(of: id)) ?? 0)
-        }
-    }
-
-    private func row(for id: ModuleID) -> NSView {
-        let title = NSTextField(labelWithString: id.title)
-        title.font = .systemFont(ofSize: 13, weight: .medium)
-        let summary = NSTextField(labelWithString: id.isSupported ? id.summary : "Not available on this Mac.")
-        summary.font = .systemFont(ofSize: 11)
-        summary.textColor = .secondaryLabelColor
-        let text = NSStackView(views: [title, summary])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 1
-
-        let control = NSSwitch()
-        switches[id] = control
-        OptionsUI.bind(control) { [unowned self, unowned control] in
-            settings.setEnabled(id, control.state == .on)
-        }
-        control.setAccessibilityLabel(id.title)
-
-        var views: [NSView] = [SymbolTile(symbol: id.symbol, color: id.color, size: 30), text, NSView()]
-        if id.isResizable {
-            let popup = NSPopUpButton()
-            popup.controlSize = .small
-            for size in id.sizes {
-                popup.addItem(withTitle: ModuleSize.title(size))
-                popup.lastItem?.toolTip = ModuleSize.detail(size)
-            }
-            popup.toolTip = "How much room it takes in its panel"
-            popup.setAccessibilityLabel("\(id.title) size")
-            OptionsUI.bind(popup) { [unowned self, unowned popup] in
-                settings.setSize(id, id.sizes[popup.indexOfSelectedItem])
-            }
-            sizes[id] = popup
-            views.append(popup)
-        }
-        if id.hasOptions {
-            let options = NSButton(title: "Options…", target: nil, action: nil)
-            options.controlSize = .small
-            options.setAccessibilityLabel("\(id.title) options")
-            OptionsUI.bind(options) { [weak self] in
-                guard let window = self?.window else { return }
-                ModuleOptionsSheet.present(id, over: window)
-            }
-            views.append(options)
-        }
-        views.append(control)
-        let row = NSStackView(views: views)
-        row.spacing = 12
-        row.alignment = .centerY
-        row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 14)
-        row.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
-        return row
-    }
-
-    private static let rowHeight: CGFloat = 52
-}
-
 /// Groups of rows, each under a heading in a rounded box with dividers, like System
 /// Settings. Scrolls when the window is too short for them.
 final class SettingsList: NSView {
@@ -164,204 +76,116 @@ final class SettingsList: NSView {
     }
 }
 
-// MARK: - Panels
+// MARK: - Scrolling while dragging
 
-/// The two panels, each on its own row with an on/off switch. Drag modules between
-/// them; the first module in a row sits next to the Dock.
-final class PanelsSection: SettingsSection {
-    /// The width of the detail area at the window's smallest size.
-    static var width: CGFloat { ModuleTray.width + 2 * inset }
+/// Scrolls a scroll view while a drag rests near one of its ends, so something can be
+/// moved past what's in view without letting go: slowly just inside the end, faster
+/// closer to it, fastest at it (or, where the pointer can leave the view, past it).
+/// Runs on a display link only while there's somewhere to scroll.
+@MainActor
+final class DragAutoscroller: NSObject {
+    enum Axis { case horizontal, vertical }
 
-    private let leftTray = ModuleTray(kind: .left)
-    private let rightTray = ModuleTray(kind: .right)
-    private let leftSwitch = NSSwitch()
-    private let rightSwitch = NSSwitch()
-    /// Each panel's title and description; they change when the Dock changes edge.
-    private var labels: [PanelSide: (title: NSTextField, detail: NSTextField)] = [:]
-    private var settings: ModuleSettings { .shared }
+    /// After each step, so whatever follows the pointer can catch up with the content.
+    var onScroll: (() -> Void)?
 
-    init() {
-        super.init(title: "Panels",
-                   subtitle: "Drag modules between the panels. Turn modules on or off in Modules.")
-        for tray in [leftTray, rightTray] {
-            tray.onDrop = { [unowned self, unowned tray] id, index in
-                settings.place(id, on: tray.kind.side, at: index)
-            }
-            tray.menuForModule = { [unowned self] id in menu(for: id) }
-        }
-        for (side, toggle, tray) in [(PanelSide.left, leftSwitch, leftTray), (.right, rightSwitch, rightTray)] {
-            OptionsUI.bind(toggle) { [unowned self, unowned toggle] in
-                settings.setPanel(side, on: toggle.state == .on)
-            }
-            let title = NSTextField(labelWithString: "")
-            let detail = NSTextField(labelWithString: "")
-            labels[side] = (title, detail)
-            let header = Self.header(title, detail, toggle)
-            addFullWidth(header)
-            stack.setCustomSpacing(10, after: header)
-            addFullWidth(tray)
-            stack.setCustomSpacing(26, after: tray)
-        }
-        reload()
-        for name in [ModuleSettings.didChange, PanelPrefs.didChange, DockPanels.edgeDidChange] {
-            NotificationCenter.default.addObserver(self, selector: #selector(reload), name: name, object: nil)
-        }
+    private weak var scrollView: NSScrollView?
+    private let axis: Axis
+    /// How far in from an end scrolling starts.
+    private let inset: CGFloat
+    /// How far past the end it reaches full speed.
+    private let reach: CGFloat
+    private let maxSpeed: CGFloat
+    private static let minSpeed: CGFloat = 60
+
+    /// Points per second; negative toward the start (left, or top in a flipped list).
+    private var velocity: CGFloat = 0
+    /// The clip view's origin, unrounded, so slow speeds don't get lost to pixel rounding.
+    private var position: CGFloat = 0
+    private var link: CADisplayLink?
+    private var lastStep: CFTimeInterval = 0
+
+    init(_ scrollView: NSScrollView, axis: Axis, inset: CGFloat, reach: CGFloat = 0, maxSpeed: CGFloat) {
+        self.scrollView = scrollView
+        self.axis = axis
+        self.inset = inset
+        self.reach = reach
+        self.maxSpeed = maxSpeed
     }
 
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    @objc private func reload() {
-        let edge = DockEdge.current
-        for (side, toggle) in [(PanelSide.left, leftSwitch), (.right, rightSwitch)] {
-            labels[side]?.title.stringValue = side.title(edge)
-            labels[side]?.detail.stringValue = side.detail(edge)
-            toggle.setAccessibilityLabel(side.name(edge))
+    /// The pointer is at `windowPoint`: starts, changes or stops scrolling.
+    func update(windowPoint: NSPoint) {
+        guard let scrollView else { return stop() }
+        let clip = scrollView.contentView
+        let point = clip.convert(windowPoint, from: nil)
+        let visible = clip.bounds
+        let toStart = axis == .horizontal ? point.x - visible.minX : point.y - visible.minY
+        let toEnd = axis == .horizontal ? visible.maxX - point.x : visible.maxY - point.y
+        let (lower, upper) = limits()
+        if toStart < inset, toStart <= toEnd, origin() > lower {
+            velocity = -speed(depth: inset - toStart)
+        } else if toEnd < inset, origin() < upper {
+            velocity = speed(depth: inset - toEnd)
+        } else {
+            return stop()
         }
-        let layout = settings.layout
-        leftTray.show(layout.left)
-        rightTray.show(layout.right)
-        leftTray.isOn = layout.leftOn
-        rightTray.isOn = layout.rightOn
-        leftSwitch.state = layout.leftOn ? .on : .off
-        rightSwitch.state = layout.rightOn ? .on : .off
+        guard link == nil else { return }
+        position = origin()
+        lastStep = CACurrentMediaTime()
+        link = scrollView.displayLink(target: self, selector: #selector(step))
+        link?.add(to: .main, forMode: .common)
     }
 
-    private static func header(_ title: NSTextField, _ detail: NSTextField, _ toggle: NSSwitch) -> NSView {
-        title.font = .systemFont(ofSize: 13, weight: .semibold)
-        detail.font = .systemFont(ofSize: 11)
-        detail.textColor = .secondaryLabelColor
-        let text = NSStackView(views: [title, detail])
-        text.orientation = .vertical
-        text.alignment = .leading
-        text.spacing = 2
-        let row = NSStackView(views: [text, NSView(), toggle])
-        row.alignment = .centerY
-        return row
+    func stop() {
+        velocity = 0
+        link?.invalidate()
+        link = nil
     }
 
-    /// The keyboard-free alternative to dragging.
-    private func menu(for id: ModuleID) -> NSMenu {
-        let layout = settings.layout
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        guard let side = layout.side(of: id) else { return menu }
-        let edge = DockEdge.current
-        for target in [PanelSide.left, .right] {
-            menu.addItem(ActionMenuItem(target.title(edge), checked: side == target) { [unowned self] in
-                if side != target { settings.place(id, on: target, at: .max) }
-            })
-        }
-        let row = side == .left ? layout.left : layout.right
-        let index = row.firstIndex(of: id)!
-        menu.addItem(.separator())
-        menu.addItem(ActionMenuItem("Move Toward the Dock", enabled: index > 0) { [unowned self] in
-            settings.place(id, on: side, at: index - 1)
-        })
-        menu.addItem(ActionMenuItem("Move Away from the Dock", enabled: index < row.count - 1) { [unowned self] in
-            settings.place(id, on: side, at: index + 1)
-        })
-        menu.addItem(.separator())
-        if id.isResizable { menu.addItem(ModuleSize.menuItem(for: id)) }
-        menu.addItem(ActionMenuItem("Turn Off") { [unowned self] in settings.setEnabled(id, false) })
-        return menu
+    private func speed(depth: CGFloat) -> CGFloat {
+        let fraction = min(max(depth / (inset + reach), 0), 1)
+        return Self.minSpeed + (maxSpeed - Self.minSpeed) * fraction
+    }
+
+    private func origin() -> CGFloat {
+        guard let clip = scrollView?.contentView else { return 0 }
+        return axis == .horizontal ? clip.bounds.minX : clip.bounds.minY
+    }
+
+    /// The lowest and highest the clip view's origin can go.
+    private func limits() -> (CGFloat, CGFloat) {
+        guard let clip = scrollView?.contentView, let document = scrollView?.documentView else { return (0, 0) }
+        let frame = document.frame
+        return axis == .horizontal
+            ? (frame.minX, max(frame.minX, frame.maxX - clip.bounds.width))
+            : (frame.minY, max(frame.minY, frame.maxY - clip.bounds.height))
+    }
+
+    @objc private func step() {
+        guard let scrollView, velocity != 0 else { return stop() }
+        let now = CACurrentMediaTime()
+        let elapsed = min(now - lastStep, 1.0 / 30) // no big jump after a stall
+        lastStep = now
+        // Scrolled some other way since the last step: carry on from there.
+        if abs(origin() - position) > 1 { position = origin() }
+        let (lower, upper) = limits()
+        let next = min(max(position + velocity * elapsed, lower), upper)
+        guard next != position else { return stop() } // reached the end
+        position = next
+        let clip = scrollView.contentView
+        clip.scroll(to: axis == .horizontal ? NSPoint(x: next, y: clip.bounds.minY)
+                                            : NSPoint(x: clip.bounds.minX, y: next))
+        scrollView.reflectScrolledClipView(clip)
+        onScroll?()
     }
 }
 
 // MARK: - Priority
 
-/// The order in which modules hide when a panel runs out of room: a list you drag
-/// to reorder; the bottom one hides first.
-final class PrioritySection: SettingsSection {
-    private let list = PriorityList()
-    private let box = GroupBox()
-    private let empty = SettingsSection.caption("Modules you place in a panel show up here.", size: 12)
-    private let scrollingNote = SettingsSection.caption(
-        "Not used while “Scroll in panels” is on (General): nothing hides, you scroll to it instead.", size: 12)
-    private var contentHeight: NSLayoutConstraint!
-    private var settings: ModuleSettings { .shared }
-
-    init() {
-        super.init(title: "Priority",
-                   subtitle: "When the Dock grows and a panel runs out of room, modules hide from the bottom of this list up. A wide module that doesn't fit in the room that's left gives it to smaller ones below it. Drag to reorder.")
-        list.onMove = { [unowned self] id, index in settings.prioritize(id, at: index) }
-        list.menuForModule = { [unowned self] id in menu(for: id) }
-
-        let scroll = NSScrollView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.scrollerStyle = .overlay
-        // Exactly as wide as the scroll view, so the rows end at the box's edge.
-        list.translatesAutoresizingMaskIntoConstraints = false
-        scroll.documentView = list
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        box.addSubview(scroll)
-        contentHeight = list.heightAnchor.constraint(equalToConstant: 0)
-        NSLayoutConstraint.activate([
-            list.topAnchor.constraint(equalTo: scroll.contentView.topAnchor),
-            list.leadingAnchor.constraint(equalTo: scroll.contentView.leadingAnchor),
-            list.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            contentHeight,
-            scroll.topAnchor.constraint(equalTo: box.topAnchor, constant: 4),
-            scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -4),
-            scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor),
-        ])
-        Self.flexibleHeight(scroll, content: list.heightAnchor)
-        scrollingNote.textColor = .systemOrange
-        addFullWidth(scrollingNote)
-        stack.setCustomSpacing(12, after: scrollingNote)
-        addFullWidth(box)
-        stack.addArrangedSubview(empty)
-
-        reload()
-        NotificationCenter.default.addObserver(self, selector: #selector(reload),
-                                               name: PanelPrefs.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reload),
-                                               name: ModuleSettings.didChange, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(reload),
-                                               name: DockPanels.edgeDidChange, object: nil)
-        DebugHooks.shared.priorityDrag = { [weak self] from, to in self?.list.simulateDrag(from: from, to: to) }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    @objc private func reload() {
-        let order = settings.layout.enabledByPriority
-        let layout = settings.layout
-        let edge = DockEdge.current
-        list.show(order) { id in
-            let panel = (layout.side(of: id) ?? .left).name(edge)
-            return id.isResizable ? "\(panel) · \(ModuleSize.detail(layout.size(of: id)))" : panel
-        }
-        contentHeight.constant = CGFloat(order.count) * PriorityList.rowHeight
-        box.isHidden = order.isEmpty
-        empty.isHidden = !order.isEmpty
-        let scrolling = PanelPrefs.scrolling
-        scrollingNote.isHidden = !scrolling
-        box.alphaValue = scrolling ? 0.4 : 1
-        list.isEnabled = !scrolling
-    }
-
-    /// The keyboard-free alternative to dragging.
-    private func menu(for id: ModuleID) -> NSMenu {
-        let order = settings.layout.enabledByPriority
-        let index = order.firstIndex(of: id) ?? 0
-        let menu = NSMenu()
-        menu.autoenablesItems = false
-        menu.addItem(ActionMenuItem("Keep Longer", enabled: index > 0) { [unowned self] in
-            settings.prioritize(id, at: index - 1)
-        })
-        menu.addItem(ActionMenuItem("Hide Sooner", enabled: index < order.count - 1) { [unowned self] in
-            settings.prioritize(id, at: index + 1)
-        })
-        return menu
-    }
-}
-
 /// A list you reorder by dragging a row: the row follows the pointer exactly and
 /// the others slide out of its way. Every row's position comes from one order, so
 /// rows can't end up on top of each other; the new order is saved on release.
+/// Near the top or bottom of what's in view (or past it), the list scrolls.
 final class PriorityList: NSView {
     static let rowHeight: CGFloat = 52
 
@@ -372,6 +196,8 @@ final class PriorityList: NSView {
     private var rows: [ModuleID: PriorityRow] = [:]
     private var detailFor: (ModuleID) -> String = { _ in "" }
     private var drag: Drag?
+    /// Made on the first drag, once the list is in its scroll view.
+    private var autoscroller: DragAutoscroller?
 
     private struct Drag {
         let id: ModuleID
@@ -381,6 +207,8 @@ final class PriorityList: NSView {
         let grab: CGFloat
         let start: NSPoint
         var started = false
+        /// The pointer, in window coordinates: the row stays under it while the list scrolls.
+        var pointer: NSPoint = .zero
     }
 
     override var isFlipped: Bool { true }
@@ -398,6 +226,7 @@ final class PriorityList: NSView {
         rows = [:]
         order = ids
         drag = nil
+        autoscroller?.stop()
         for (index, id) in ids.enumerated() {
             let row = PriorityRow(id: id)
             row.frame = slot(index)
@@ -413,12 +242,10 @@ final class PriorityList: NSView {
         NSRect(x: 0, y: CGFloat(index) * Self.rowHeight, width: bounds.width, height: Self.rowHeight)
     }
 
-    /// Rank and "kept longest" / "hides first" follow the rows as they move.
+    /// The ranks follow the rows as they move.
     private func updateLabels(for arrangement: [ModuleID]) {
         for (index, id) in arrangement.enumerated() {
-            let hint = arrangement.count < 2 ? "" : index == 0 ? " · kept longest"
-                : index == arrangement.count - 1 ? " · hides first" : ""
-            rows[id]?.configure(rank: index + 1, detail: detailFor(id) + hint)
+            rows[id]?.configure(rank: index + 1, detail: detailFor(id))
         }
     }
 
@@ -455,10 +282,13 @@ final class PriorityList: NSView {
                     start: point)
     }
 
-    override func mouseDragged(with event: NSEvent) {
+    override func mouseDragged(with event: NSEvent) { follow(event.locationInWindow) }
+
+    /// Puts the dragged row under the pointer (window coordinates), and scrolls the
+    /// list while the pointer is near its top or bottom.
+    private func follow(_ pointer: NSPoint) {
         guard var drag, let row = rows[drag.id] else { return }
-        autoscroll(with: event) // keeps the list moving near the scroll view's edges
-        let point = convert(event.locationInWindow, from: nil)
+        let point = convert(pointer, from: nil)
         if !drag.started {
             guard hypot(point.x - drag.start.x, point.y - drag.start.y) > 3 else { return }
             drag.started = true
@@ -466,6 +296,7 @@ final class PriorityList: NSView {
             row.setLifted(true)
             NSCursor.closedHand.push()
         }
+        drag.pointer = pointer
         let top = min(max(point.y - drag.grab, 0), CGFloat(order.count - 1) * Self.rowHeight)
         row.setFrameOrigin(NSPoint(x: 0, y: top))
         let target = min(max(Int((top + Self.rowHeight / 2) / Self.rowHeight), 0), order.count - 1)
@@ -474,9 +305,23 @@ final class PriorityList: NSView {
             arrangeOthers(around: drag)
         }
         self.drag = drag
+        scroller()?.update(windowPoint: pointer)
     }
 
-    override func mouseUp(with event: NSEvent) {
+    private func scroller() -> DragAutoscroller? {
+        if autoscroller == nil, let scroll = enclosingScrollView {
+            autoscroller = DragAutoscroller(scroll, axis: .vertical, inset: 24, reach: 48, maxSpeed: 800)
+            autoscroller?.onScroll = { [unowned self] in
+                if let drag { follow(drag.pointer) }
+            }
+        }
+        return autoscroller
+    }
+
+    override func mouseUp(with event: NSEvent) { endDrag() }
+
+    private func endDrag() {
+        autoscroller?.stop()
         guard let drag else { return }
         self.drag = nil
         guard drag.started, let row = rows[drag.id] else { return }
@@ -524,6 +369,24 @@ final class PriorityList: NSView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             row.setLifted(false)
             self?.onMove?(drag.id, to)
+        }
+    }
+
+    /// Debug only: picks up row `index`, holds the pointer still at `fraction` of the
+    /// visible part's height (below 0 or above 1 is past its top or bottom) for
+    /// `seconds`, then lets go. Logs how far the list scrolled and where the row went.
+    func simulateRest(row index: Int, at fraction: CGFloat, seconds: Double) {
+        guard order.indices.contains(index) else { return }
+        let start = NSPoint(x: bounds.midX, y: slot(index).midY)
+        drag = Drag(id: order[index], from: index, to: index, grab: Self.rowHeight / 2, start: start)
+        let visible = visibleRect
+        let before = visible.minY
+        follow(convert(NSPoint(x: bounds.midX, y: visible.minY + visible.height * fraction), to: nil))
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self, let drag else { return }
+            debugLog("priority rest: row \(index) → \(drag.to), list scrolled \(before) → \(visibleRect.minY) "
+                     + "(can go to \(bounds.height - visibleRect.height))")
+            endDrag()
         }
     }
 }
@@ -603,7 +466,7 @@ final class FeaturesSection: SettingsSection {
     private let delay = NSPopUpButton()
 
     init() {
-        super.init(title: "Features", subtitle: "Extras for the Dock itself. Nothing runs for a feature that's off.")
+        super.init(title: "Features")
         let width = Self.contentWidth
 
         // Dock
@@ -612,7 +475,7 @@ final class FeaturesSection: SettingsSection {
         OptionsUI.bind(dockLock) { [unowned dockLock] in DockLock.setOn(dockLock.state == .on) }
         addGroup("Dock", [
             OptionsUI.row("Lock the Dock to one display",
-                          detail: "Stops the Dock from moving to another display when the pointer pushes against that display's bottom edge, so Displays have separate Spaces can stay on. Uses the Dock's own hidden setting; the Dock restarts once when you change this.",
+                          detail: "Stops the Dock from moving to another display when the pointer pushes against its bottom edge. The Dock restarts once when you change this.",
                           dockLock, width: width),
         ], note: NSScreen.screensHaveSeparateSpaces ? nil
             : "Displays have separate Spaces is off (Desktop & Dock), so macOS already keeps the Dock on the main display. This setting takes effect once you turn that back on and log out.")
@@ -636,10 +499,9 @@ final class FeaturesSection: SettingsSection {
         }
         addGroup("Window Previews", [
             OptionsUI.row("Show window previews",
-                          detail: "Rest the pointer on a running app in the Dock to see its windows. Click one to bring it forward, or its × to close it. Shows the windows on the Spaces you're on, and minimized ones. Pictures need Screen Recording.",
+                          detail: "Rest the pointer on an app in the Dock to see its windows. Needs Screen Recording.",
                           previews, width: width),
-            OptionsUI.row("Delay", detail: "How long the pointer rests on an icon before the previews appear.",
-                          delay, width: width),
+            OptionsUI.row("Delay", delay, width: width),
         ])
     }
 
@@ -653,7 +515,7 @@ final class GeneralSection: SettingsSection {
     private let colorWell = NSColorWell(style: .minimal)
 
     init() {
-        super.init(title: "General", subtitle: "How SpeedDock starts, looks and scrolls.")
+        super.init(title: "General")
         let width = Self.contentWidth
 
         // Startup
@@ -667,8 +529,7 @@ final class GeneralSection: SettingsSection {
             Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "–")
         version.textColor = .secondaryLabelColor
         addGroup("Startup", [
-            OptionsUI.row("Open at Login", detail: LoginItem.isInstalledCopy
-                ? "Start SpeedDock when you log in to your Mac."
+            OptionsUI.row("Open at Login", detail: LoginItem.isInstalledCopy ? nil
                 : "Only the copy in the Applications folder can open at login.", loginSwitch, width: width),
             OptionsUI.row("Version", version, width: width),
         ])
@@ -694,14 +555,10 @@ final class GeneralSection: SettingsSection {
         colorWell.isEnabled = PanelPrefs.background.usesColor
         OptionsUI.bind(colorWell) { [unowned self] in PanelPrefs.color = colorWell.color }
         addGroup("Style", [
-            OptionsUI.row("Module style", detail: "Simple symbols, app-like coloured icons, or bold symbols on solid plates.",
-                          style, width: width),
-            OptionsUI.row("Icon colour", detail: "White or black symbols whatever the system appearance, or Automatic to follow Light and Dark mode. The Colored style always uses white.",
-                          iconColor, width: width),
-            OptionsUI.row("Panel background", detail: "Liquid Glass (Dock Glass matches the Dock), a colour of your own, or none.",
-                          background, width: width),
-            OptionsUI.row("Colour", detail: "For Tinted Glass and Solid Colour. Its opacity sets how strong the tint is; Solid Colour is always opaque.",
-                          colorWell, width: width),
+            OptionsUI.row("Module style", style, width: width),
+            OptionsUI.row("Icon colour", detail: "The Colored style always uses white.", iconColor, width: width),
+            OptionsUI.row("Panel background", background, width: width),
+            OptionsUI.row("Colour", colorWell, width: width),
         ])
 
         // Scrolling
@@ -710,7 +567,7 @@ final class GeneralSection: SettingsSection {
         OptionsUI.bind(scrolling) { [unowned scrolling] in PanelPrefs.scrolling = scrolling.state == .on }
         addGroup("Scrolling", [
             OptionsUI.row("Scroll in panels",
-                          detail: "Scroll up, down or sideways over a panel to reach modules that don't fit, instead of hiding them by priority. Every module in a panel stays loaded.",
+                          detail: "Scroll over a panel to reach modules that don't fit, instead of hiding them.",
                           scrolling, width: width),
         ])
     }
@@ -734,7 +591,8 @@ extension NSPasteboard.PasteboardType {
     static let moduleTile = NSPasteboard.PasteboardType("com.speeddock.module-tile")
 }
 
-/// One panel's row of module tiles; tiles can be dragged in and between rows.
+/// One panel's row of module tiles on the Layout page; tiles can be dragged in and
+/// between rows. Tiles shrink as a panel fills up; past that, the row scrolls sideways.
 final class ModuleTray: NSView {
     enum Kind {
         case left, right
@@ -747,31 +605,33 @@ final class ModuleTray: NSView {
         }
     }
 
-    static let padding: CGFloat = 12
-    static let spacing: CGFloat = 6
-    static var height: CGFloat { ModuleTile.height + 20 }
-    /// The width at the window's smallest size; it widens with the window.
-    static let width: CGFloat = 622
+    static let padding: CGFloat = 8
+    static let spacing: CGFloat = 4
+    static var height: CGFloat { ModuleTile.height + 2 * padding }
 
     let kind: Kind
     var onDrop: ((ModuleID, Int) -> Void)?
     var menuForModule: ((ModuleID) -> NSMenu)?
 
     private let stack = NSStackView()
+    private let scroll = NSScrollView()
+    private let document = NSView()
     private let placeholder = NSTextField(labelWithString: "Drag modules here")
     /// A panel that's off is dimmed and takes no drops (its modules can still be
     /// dragged out).
     var isOn = true {
         didSet {
             alphaValue = isOn ? 1 : 0.45
-            placeholder.stringValue = isOn ? "Drag modules here" : "Panel off"
-            if !isOn { placeholder.isHidden = false }
             updatePlaceholder()
         }
     }
     private let indicator = NSView()
     private var tiles: [ModuleTile] = []
     private var dropTargeted = false { didSet { needsDisplay = true } }
+    /// A full tray scrolls while a tile is held near either end.
+    private lazy var autoscroller = DragAutoscroller(scroll, axis: .horizontal, inset: 28, maxSpeed: 400)
+    /// The tile being dragged over the tray, and the pointer in window coordinates.
+    private var hovering: (id: ModuleID, pointer: NSPoint)?
 
     /// The left panel's tiles start at its right end, next to the Dock.
     private var rightToLeft: Bool { kind == .left }
@@ -785,7 +645,17 @@ final class ModuleTray: NSView {
         stack.spacing = Self.spacing
         stack.userInterfaceLayoutDirection = rightToLeft ? .rightToLeft : .leftToRight
         stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        document.addSubview(stack)
+        document.translatesAutoresizingMaskIntoConstraints = false
+
+        scroll.drawsBackground = false
+        scroll.hasHorizontalScroller = false
+        scroll.hasVerticalScroller = false
+        scroll.horizontalScrollElasticity = .allowed
+        scroll.verticalScrollElasticity = .none
+        scroll.documentView = document
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scroll)
 
         placeholder.font = .systemFont(ofSize: 11)
         placeholder.textColor = .secondaryLabelColor
@@ -798,45 +668,72 @@ final class ModuleTray: NSView {
         addSubview(indicator)
 
         translatesAutoresizingMaskIntoConstraints = false
+        let clip = scroll.contentView
+        let fill = document.widthAnchor.constraint(equalTo: clip.widthAnchor)
+        fill.priority = .defaultLow
         NSLayoutConstraint.activate([
             heightAnchor.constraint(equalToConstant: Self.height),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 1),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1),
+            scroll.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 1),
+            scroll.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -1),
+            document.topAnchor.constraint(equalTo: clip.topAnchor),
+            document.heightAnchor.constraint(equalTo: clip.heightAnchor),
+            document.leadingAnchor.constraint(equalTo: clip.leadingAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualTo: clip.widthAnchor),
+            document.widthAnchor.constraint(greaterThanOrEqualTo: stack.widthAnchor, constant: 2 * Self.padding - 2),
+            fill,
+            stack.centerYAnchor.constraint(equalTo: document.centerYAnchor),
             rightToLeft
-                ? stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.padding)
-                : stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.padding),
+                ? stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -(Self.padding - 1))
+                : stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: Self.padding - 1),
             placeholder.centerXAnchor.constraint(equalTo: centerXAnchor),
             placeholder.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
+        // The tiles slide under a resting pointer, so the drop spot moves with them.
+        autoscroller.onScroll = { [unowned self] in updateIndicator() }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     private var ids: [ModuleID] = []
+    private var sizeOf: (ModuleID) -> Int = { _ in 1 }
+    private var sharedSlots = 0
     private var laidOutWidth: CGFloat = 0
 
-    /// Tiles shrink, and drop their names, when a panel holds many modules. A wide
-    /// module's tile is as long as the room it takes in the panel.
-    func show(_ ids: [ModuleID]) {
+    /// Tiles shrink when a panel holds many modules. A wide module's tile is as long
+    /// as the room it takes in the panel. `slots` sizes the tiles for that many icons
+    /// of room, so two trays can share a tile size.
+    func show(_ ids: [ModuleID], size: @escaping (ModuleID) -> Int, slots shared: Int = 0) {
         self.ids = ids
+        sizeOf = size
+        sharedSlots = shared
         tiles.forEach { $0.removeFromSuperview() }
-        let width = bounds.width > 0 ? bounds.width : Self.width
+        let width = bounds.width > 0 ? bounds.width : 240
         laidOutWidth = width
-        let layout = ModuleSettings.shared.layout
-        let slots = CGFloat(max(ids.reduce(0) { $0 + layout.size(of: $1) }, 1))
+        let slots = CGFloat(max(ids.reduce(0) { $0 + size($1) }, shared, 1))
         let room = width - 2 * Self.padding - Self.spacing * (slots - 1)
-        let unit = max(32, min(ModuleTile.fullWidth, (room / slots).rounded(.down)))
+        let unit = max(ModuleTile.minWidth, min(ModuleTile.fullWidth, (room / slots).rounded(.down)))
         tiles = ids.map { id in
-            let tile = ModuleTile(id: id, unit: unit, size: layout.size(of: id))
+            let tile = ModuleTile(id: id, unit: unit, size: size(id))
             tile.menuProvider = { [weak self] in self?.menuForModule?(id) }
             tile.onDragChange = { [weak self] in self?.updatePlaceholder() }
             stack.addArrangedSubview(tile)
             return tile
         }
         updatePlaceholder()
+        // A full left panel shows its end next to the Dock.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            layoutSubtreeIfNeeded()
+            let x = rightToLeft ? max(0, document.frame.width - scroll.contentView.bounds.width) : 0
+            scroll.contentView.scroll(to: NSPoint(x: x, y: 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
     }
 
     private func updatePlaceholder() {
-        placeholder.isHidden = tiles.contains { !$0.isHidden }
+        placeholder.isHidden = isOn && tiles.contains { !$0.isHidden }
         placeholder.stringValue = isOn ? "Drag modules here" : "Panel off"
     }
 
@@ -848,19 +745,19 @@ final class ModuleTray: NSView {
         laidOutWidth = newSize.width
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            show(ids)
+            show(ids, size: sizeOf, slots: sharedSlots)
         }
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
         NSColor.labelColor.withAlphaComponent(0.04).setFill()
         path.fill()
         if dropTargeted {
             NSColor.controlAccentColor.setStroke()
             path.lineWidth = 2
         } else {
-            NSColor.labelColor.withAlphaComponent(0.08).setStroke()
+            NSColor.labelColor.withAlphaComponent(0.1).setStroke()
         }
         path.stroke()
     }
@@ -873,12 +770,24 @@ final class ModuleTray: NSView {
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
 
+    /// Also sent every so often while the pointer rests.
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
         guard isOn, let id = Self.read(sender) else { return [] }
-        dropTargeted = true
-        showIndicator(at: insertionIndex(at: convert(sender.draggingLocation, from: nil), excluding: id),
-                      excluding: id)
+        dragMoved(id, to: sender.draggingLocation)
         return .move
+    }
+
+    private func dragMoved(_ id: ModuleID, to pointer: NSPoint) {
+        dropTargeted = true
+        hovering = (id, pointer)
+        updateIndicator()
+        autoscroller.update(windowPoint: pointer)
+    }
+
+    private func updateIndicator() {
+        guard let hovering else { return }
+        showIndicator(at: insertionIndex(at: convert(hovering.pointer, from: nil), excluding: hovering.id),
+                      excluding: hovering.id)
     }
 
     override func draggingExited(_ sender: NSDraggingInfo?) { endTargeting() }
@@ -894,8 +803,29 @@ final class ModuleTray: NSView {
     }
 
     private func endTargeting() {
+        autoscroller.stop()
+        hovering = nil
         dropTargeted = false
         indicator.isHidden = true
+    }
+
+    /// Debug only: drags the first tile and holds the pointer still at `fraction` of
+    /// the tray's width for `seconds`, then cancels. Logs how far the tray scrolled.
+    func simulateRest(at fraction: CGFloat, seconds: Double) {
+        guard let tile = tiles.first else { return }
+        tile.isHidden = true
+        updatePlaceholder()
+        layoutSubtreeIfNeeded()
+        let before = scroll.contentView.bounds.minX
+        dragMoved(tile.id, to: convert(NSPoint(x: bounds.width * fraction, y: bounds.midY), to: nil))
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
+            guard let self else { return }
+            debugLog("tray rest: scrolled \(before) → \(scroll.contentView.bounds.minX) "
+                     + "(can go 0 to \(document.frame.width - scroll.contentView.bounds.width))")
+            endTargeting()
+            tile.isHidden = false
+            updatePlaceholder()
+        }
     }
 
     /// The other tiles, the one nearest the Dock first.
@@ -923,15 +853,17 @@ final class ModuleTray: NSView {
             x = rightToLeft ? bounds.maxX - Self.padding : Self.padding
         }
         indicator.layer?.backgroundColor = NSColor.controlAccentColor.cgColor
-        indicator.frame = NSRect(x: x - 1.5, y: 14, width: 3, height: bounds.height - 28)
+        indicator.frame = NSRect(x: min(max(x, 2), bounds.width - 5) - 1.5, y: 8, width: 3, height: bounds.height - 16)
         indicator.isHidden = false
     }
 }
 
-/// A draggable module: its icon and name.
+/// A draggable module: its icon, drawn in the module style chosen in General (the
+/// name is in the tooltip).
 final class ModuleTile: NSView, NSDraggingSource {
-    static let fullWidth: CGFloat = 60
-    static let height: CGFloat = 64
+    static let fullWidth: CGFloat = 40
+    static let minWidth: CGFloat = 26
+    static let height: CGFloat = 40
 
     let id: ModuleID
     var menuProvider: (() -> NSMenu?)?
@@ -941,38 +873,23 @@ final class ModuleTile: NSView, NSDraggingSource {
     private let isWide: Bool
 
     /// `unit` is the width of one icon's room; a wide module's tile spans `size` of them.
-    /// Narrower than full width, the tile shows only its icon (the name is in the tooltip).
     init(id: ModuleID, unit: CGFloat = fullWidth, size: Int = 1) {
         self.id = id
         let width = unit * CGFloat(size) + ModuleTray.spacing * CGFloat(size - 1)
         isWide = size > 1
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height))
-        let compact = unit < Self.fullWidth - 4
         toolTip = "\(id.title): \(id.summary)"
 
-        // Drawn in the module style chosen in General, like the buttons in the panels.
-        let icon = SymbolTile(symbol: id.symbol, color: id.color, size: compact ? min(40, unit - 2) : 40,
+        let icon = SymbolTile(symbol: id.symbol, color: id.color, size: min(32, unit - 4),
                               style: PanelPrefs.moduleStyle)
-        let stack = NSStackView(views: [icon])
-        if !compact {
-            let title = NSTextField(labelWithString: id.title)
-            title.font = .systemFont(ofSize: 10, weight: .medium)
-            title.alignment = .center
-            title.lineBreakMode = .byTruncatingTail
-            title.widthAnchor.constraint(lessThanOrEqualToConstant: width + 4).isActive = true
-            stack.addArrangedSubview(title)
-        }
-        stack.orientation = .vertical
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        addSubview(icon)
 
         translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             widthAnchor.constraint(equalToConstant: width),
             heightAnchor.constraint(equalToConstant: Self.height),
-            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            icon.centerXAnchor.constraint(equalTo: centerXAnchor),
+            icon.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
 
         setAccessibilityElement(true)
@@ -987,7 +904,7 @@ final class ModuleTile: NSView, NSDraggingSource {
 
     override func draw(_ dirtyRect: NSRect) {
         guard isWide else { return }
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 9, yRadius: 9)
         NSColor.labelColor.withAlphaComponent(0.05).setFill()
         path.fill()
         NSColor.labelColor.withAlphaComponent(0.12).setStroke()

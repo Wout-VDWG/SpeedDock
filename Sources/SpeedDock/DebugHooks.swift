@@ -45,6 +45,8 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.snapshot"), object: nil)
         center.addObserver(self, selector: #selector(priorityDragNow(_:)),
                            name: NSNotification.Name("com.speeddock.debug.prioritydrag"), object: nil)
+        center.addObserver(self, selector: #selector(dragRestNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.dragrest"), object: nil)
         center.addObserver(self, selector: #selector(stopwatchClickNow),
                            name: NSNotification.Name("com.speeddock.debug.stopwatch"), object: nil)
         center.addObserver(self, selector: #selector(pomodoroNow(_:)),
@@ -87,6 +89,75 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.previewclose"), object: nil)
         center.addObserver(self, selector: #selector(previewCloseCardNow(_:)),
                            name: NSNotification.Name("com.speeddock.debug.previewclosecard"), object: nil)
+        center.addObserver(self, selector: #selector(layoutsNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.layouts"), object: nil)
+        center.addObserver(self, selector: #selector(panelMenuNow),
+                           name: NSNotification.Name("com.speeddock.debug.panelmenu"), object: nil)
+    }
+
+    /// Layouts, by `action` in userInfo:
+    /// - `add` with `name`, optional `from` (a layout name, or "empty") and `apps`
+    ///   (bundle IDs, comma-separated).
+    /// - `assign` with `app` and `layout` (a name; none takes the app's layout away).
+    /// - `front` with `app`: as if that running app came to the front.
+    /// - `rename` with `layout` and `name`; `delete` with `layout`.
+    /// - `newLayout` (optional `apps`), `addApps` (optional `layout`): opens the sheet
+    ///   in Settings, behind other windows; `confirm` presses its default button,
+    ///   `cancel` its Cancel button.
+    /// Every action logs the layouts afterwards.
+    @objc private func layoutsNow(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        let settings = ModuleSettings.shared
+        func id(_ key: String) -> String? {
+            guard let name = info[key] as? String else { return nil }
+            return settings.layouts.first { $0.name == name || $0.id == name }?.id
+        }
+        let apps = (info["apps"] as? String)?.split(separator: ",").map(String.init) ?? []
+        switch info["action"] as? String {
+        case "add":
+            let from = (info["from"] as? String) == "empty" ? nil : id("from") ?? NamedLayout.defaultID
+            settings.addLayout(name: info["name"] as? String ?? "Layout", from: from, apps: apps)
+        case "assign":
+            if let app = info["app"] as? String { settings.assign(app: app, to: id("layout")) }
+        case "front":
+            if let app = info["app"] as? String { LayoutSwitcher.shared.debugFront(app) }
+        case "rename":
+            if let layout = id("layout"), let name = info["name"] as? String { settings.rename(layout, to: name) }
+        case "delete":
+            if let layout = id("layout") { settings.delete(layout) }
+        case "newLayout": SettingsWindowController.showNewLayout(apps: apps, behindOtherWindows: true)
+        case "addApps":
+            SettingsWindowController.show(behindOtherWindows: true)
+            SettingsWindowController.showAddApps(target: id("layout"))
+        case "confirm", "cancel":
+            (info["action"] as? String == "confirm" ? sheetConfirm : sheetCancel)?()
+            sheetConfirm = nil
+            sheetCancel = nil
+        default: break
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            for layout in settings.layouts {
+                debugLog("layout \(layout.name)\(layout.id == settings.activeID ? " (showing)" : ""): "
+                         + "left \(layout.modules.left.map(\.rawValue)) right \(layout.modules.right.map(\.rawValue)) "
+                         + "apps \(layout.apps)")
+            }
+        }
+    }
+
+    /// Set by a sheet while it's open: press its default button, or Cancel.
+    var sheetConfirm: (() -> Void)?
+    var sheetCancel: (() -> Void)?
+
+    /// Logs the panels' right-click menu, items and submenus.
+    @objc private func panelMenuNow() {
+        func dump(_ menu: NSMenu, _ indent: String) {
+            for item in menu.items {
+                debugLog("panel menu \(indent)\(item.isSeparatorItem ? "—" : item.title)\(item.state == .on ? " ✓" : "")"
+                         + "\(item.isEnabled ? "" : " (disabled)")")
+                if let submenu = item.submenu { dump(submenu, indent + "  ") }
+            }
+        }
+        dump(PanelMenu.shared.makeMenu(), "")
     }
 
     /// Set by the app: opens the window previews of a running app (userInfo
@@ -128,13 +199,20 @@ final class DebugHooks: NSObject {
     /// Opens settings behind other windows, so it never takes over the screen while
     /// you work; capture it with `screencapture -l <window number>` (logged).
     @objc private func openSettings(_ note: Notification) {
-        let index = (note.userInfo?["pane"] as? NSNumber)?.intValue ?? 0
-        let pane = SettingsPane.allCases.indices.contains(index) ? SettingsPane.allCases[index] : .panels
+        // `pane`: 0 Per-App Layouts, 1 the Default layout, 2 Features, 3 General; or
+        // `layout` with a layout's name.
+        let index = (note.userInfo?["pane"] as? NSNumber)?.intValue ?? 1
+        var pane: SettingsPane = [.perApp, .layout(NamedLayout.defaultID), .features, .general][min(max(index, 0), 3)]
+        if let name = note.userInfo?["layout"] as? String,
+           let layout = ModuleSettings.shared.layouts.first(where: { $0.name == name }) {
+            pane = .layout(layout.id)
+        }
         SettingsWindowController.show(pane: pane, behindOtherWindows: true)
         if let width = (note.userInfo?["width"] as? NSNumber)?.doubleValue,
            let height = (note.userInfo?["height"] as? NSNumber)?.doubleValue {
             SettingsWindowController.resize(to: NSSize(width: width, height: height))
         }
+        if let tab = (note.userInfo?["tab"] as? NSNumber)?.intValue { SettingsWindowController.selectLayoutTab(tab) }
         if let module = (note.userInfo?["options"] as? NSNumber)?.intValue,
            ModuleID.allCases.indices.contains(module) {
             SettingsWindowController.showOptions(ModuleID.allCases[module])
@@ -183,17 +261,25 @@ final class DebugHooks: NSObject {
 
     /// Places module number `module` (in `ModuleID.allCases`): side 0 = left,
     /// 1 = right, 2 = not used. With `size` (and no side), resizes the module instead.
+    /// In the layout named `layout`, or the one showing.
     @objc private func place(_ note: Notification) {
         guard let module = (note.userInfo?["module"] as? NSNumber)?.intValue,
               ModuleID.allCases.indices.contains(module) else { return }
+        let layout = layoutID(note)
         if let size = (note.userInfo?["size"] as? NSNumber)?.intValue {
-            ModuleSettings.shared.setSize(ModuleID.allCases[module], size)
+            ModuleSettings.shared.setSize(ModuleID.allCases[module], size, in: layout)
             return
         }
         guard let side = (note.userInfo?["side"] as? NSNumber)?.intValue else { return }
         let index = (note.userInfo?["index"] as? NSNumber)?.intValue ?? .max
         ModuleSettings.shared.place(ModuleID.allCases[module], on: side == 0 ? .left : side == 1 ? .right : nil,
-                                    at: index)
+                                    at: index, in: layout)
+    }
+
+    /// The layout named by userInfo's `layout`, if any.
+    private func layoutID(_ note: Notification) -> String? {
+        guard let name = note.userInfo?["layout"] as? String else { return nil }
+        return ModuleSettings.shared.layouts.first { $0.name == name }?.id
     }
 
     /// Moves module number `module` (in `ModuleID.allCases`) to `index` in the priority order.
@@ -201,7 +287,7 @@ final class DebugHooks: NSObject {
         guard let module = (note.userInfo?["module"] as? NSNumber)?.intValue,
               let index = (note.userInfo?["index"] as? NSNumber)?.intValue,
               ModuleID.allCases.indices.contains(module) else { return }
-        ModuleSettings.shared.prioritize(ModuleID.allCases[module], at: index)
+        ModuleSettings.shared.prioritize(ModuleID.allCases[module], at: index, in: layoutID(note))
     }
 
     /// Set by the app: scrolls a panel (side 0 = left, 1 = right) by some points.
@@ -256,6 +342,19 @@ final class DebugHooks: NSObject {
         guard let from = (note.userInfo?["from"] as? NSNumber)?.intValue,
               let to = (note.userInfo?["to"] as? NSNumber)?.intValue else { return }
         priorityDrag?(from, to)
+    }
+
+    /// Set by the Layout page: a drag whose pointer rests in one place, to test scrolling
+    /// while dragging. userInfo `target`: "left" or "right" (that tray's first tile;
+    /// cancelled at the end) or "priority" (row `row`, dropped at the end); `at`: where
+    /// along the tray or the list's visible part, 0–1 (the list also takes values past
+    /// either end); `seconds` (default 2).
+    var dragRest: ((String, Int, CGFloat, Double) -> Void)?
+
+    @objc private func dragRestNow(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        dragRest?(info["target"] as? String ?? "priority", (info["row"] as? NSNumber)?.intValue ?? 0,
+                  CGFloat((info["at"] as? NSNumber)?.doubleValue ?? 1), (info["seconds"] as? NSNumber)?.doubleValue ?? 2)
     }
 
     /// Set by the Stopwatch module: same as clicking it.

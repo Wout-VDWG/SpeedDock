@@ -50,7 +50,7 @@ final class KeepAwake: NSObject {
 
     static func makeOptionsView() -> NSView {
         OptionsUI.group([
-            OptionsUI.row("Allow display to sleep", detail: "Keeps the Mac awake but lets the screen turn off.",
+            OptionsUI.row("Allow display to sleep",
                           OptionsUI.toggle(allowDisplaySleepKey, default: false, module: .keepAwake)),
         ])
     }

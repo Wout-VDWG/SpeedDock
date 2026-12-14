@@ -250,13 +250,13 @@ enum ModuleSize {
 
     /// A Size submenu that resizes the module, for its right-click menus.
     @MainActor
-    static func menuItem(for id: ModuleID) -> NSMenuItem {
+    static func menuItem(for id: ModuleID, in layoutID: String? = nil) -> NSMenuItem {
         let item = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
         let menu = NSMenu()
-        let current = ModuleSettings.shared.layout.size(of: id)
+        let current = ModuleSettings.shared.modules(layoutID).size(of: id)
         for size in id.sizes {
             menu.addItem(ActionMenuItem("\(title(size)) (\(detail(size)))", checked: size == current) {
-                ModuleSettings.shared.setSize(id, size)
+                ModuleSettings.shared.setSize(id, size, in: layoutID)
             })
         }
         item.submenu = menu
@@ -403,22 +403,73 @@ struct ModuleLayout: Equatable {
     }
 }
 
-/// The saved module layout. Posts `didChange` after every change.
+/// A layout with a name, and the apps that switch the panels to it (Settings ›
+/// Per-App Layouts). Default is the first one: it has no apps of its own, it's for
+/// every app without a layout, and it's the only one used while per-app layouts are off.
+struct NamedLayout: Equatable {
+    static let defaultID = "default"
+
+    let id: String
+    var name: String
+    var modules: ModuleLayout
+    /// Bundle IDs, in the order they were added. An app belongs to one layout at most.
+    var apps: [String] = []
+
+    var isDefault: Bool { id == Self.defaultID }
+}
+
+/// The saved layouts and which one the panels show. Posts `didChange` after every
+/// edit and `activeDidChange` when the panels switch to another layout.
+///
+/// Edits take the layout to change; without one they change the layout that's
+/// showing (a module's own menu in the panels, the debug hooks).
 @MainActor
 final class ModuleSettings {
     static let shared = ModuleSettings()
     static let didChange = Notification.Name("SpeedDockModuleLayoutDidChange")
+    static let activeDidChange = Notification.Name("SpeedDockActiveLayoutDidChange")
+    /// Default keeps the key and format it had before there were other layouts.
     private static let defaultsKey = "moduleLayout"
+    private static let layoutsKey = "layouts"
 
-    private(set) var layout: ModuleLayout
+    /// Default first, then the others in the order they were made.
+    private(set) var layouts: [NamedLayout]
+    /// The layout the panels show. Not saved: at launch it follows the app in front.
+    private(set) var activeID = NamedLayout.defaultID
 
     private init() {
-        layout = Self.load()
+        layouts = Self.load()
     }
+
+    /// The modules of the layout the panels show.
+    var layout: ModuleLayout { active.modules }
+    var active: NamedLayout { named(activeID) ?? layouts[0] }
+    var named: [NamedLayout] { Array(layouts.dropFirst()) }
+
+    func named(_ id: String) -> NamedLayout? { layouts.first { $0.id == id } }
+
+    /// A layout's modules; nil means the one showing.
+    func modules(_ id: String?) -> ModuleLayout { (id.flatMap(named) ?? active).modules }
+
+    /// The layout an app has, if it has its own.
+    func layoutID(forApp bundleID: String?) -> String? {
+        guard let bundleID else { return nil }
+        return named.first { $0.apps.contains(bundleID) }?.id
+    }
+
+    /// True when a module is on in any layout. A module missing only from the layout
+    /// showing is just out of sight: it keeps what it's doing (a running Pomodoro
+    /// counts on), as when its panel runs out of room.
+    func isInUse(_ module: ModuleID) -> Bool {
+        layouts.contains { $0.modules.shownSide(of: module) != nil }
+    }
+
+    // MARK: Editing a layout
 
     /// Puts a module in a panel at `index` (0 = next to the Dock), or takes it out
     /// with `side` nil.
-    func place(_ id: ModuleID, on side: PanelSide?, at index: Int) {
+    func place(_ id: ModuleID, on side: PanelSide?, at index: Int, in layoutID: String? = nil) {
+        let layout = modules(layoutID)
         // An unsupported module can still be taken out (or moved, if a saved layout has it).
         guard side == nil || id.isSupported || layout.side(of: id) != nil else { return }
         var new = layout
@@ -429,32 +480,33 @@ final class ModuleSettings {
         case .right: new.right.insert(id, at: min(max(index, 0), new.right.count))
         case nil: break
         }
-        update(new)
+        update(new, in: layoutID)
     }
 
     /// Shows or hides a whole panel.
-    func setPanel(_ side: PanelSide, on: Bool) {
-        var new = layout
+    func setPanel(_ side: PanelSide, on: Bool, in layoutID: String? = nil) {
+        var new = modules(layoutID)
         if side == .left { new.leftOn = on } else { new.rightOn = on }
-        update(new)
+        update(new, in: layoutID)
     }
 
     /// Turning a module on puts it at the outer end of its default panel.
-    func setEnabled(_ id: ModuleID, _ enabled: Bool) {
-        guard enabled != (layout.side(of: id) != nil) else { return }
-        place(id, on: enabled ? id.defaultSide : nil, at: .max)
+    func setEnabled(_ id: ModuleID, _ enabled: Bool, in layoutID: String? = nil) {
+        guard enabled != (modules(layoutID).side(of: id) != nil) else { return }
+        place(id, on: enabled ? id.defaultSide : nil, at: .max, in: layoutID)
     }
 
     /// Makes a resizable module `size` icons long.
-    func setSize(_ id: ModuleID, _ size: Int) {
+    func setSize(_ id: ModuleID, _ size: Int, in layoutID: String? = nil) {
         guard id.sizes.contains(size) else { return }
-        var new = layout
+        var new = modules(layoutID)
         new.sizes[id] = size
-        update(new)
+        update(new, in: layoutID)
     }
 
     /// Moves a module to `index` among the modules in use (0 = kept longest).
-    func prioritize(_ id: ModuleID, at index: Int) {
+    func prioritize(_ id: ModuleID, at index: Int, in layoutID: String? = nil) {
+        let layout = modules(layoutID)
         var new = layout
         var enabled = new.enabledByPriority.filter { $0 != id }
         enabled.insert(id, at: min(max(index, 0), enabled.count))
@@ -462,27 +514,120 @@ final class ModuleSettings {
         // unused ones keep their ranks.
         var next = enabled.makeIterator()
         new.priority = new.priority.map { layout.shownSide(of: $0) != nil ? next.next()! : $0 }
-        update(new)
+        update(new, in: layoutID)
     }
 
-    private func update(_ new: ModuleLayout) {
-        guard new != layout else { return }
-        let turnedOn = ModuleID.allCases.filter { layout.side(of: $0) == nil && new.side(of: $0) != nil }
-        layout = new
+    private func update(_ new: ModuleLayout, in layoutID: String?) {
+        let id = layoutID ?? activeID
+        guard let index = layouts.firstIndex(where: { $0.id == id }) else { return }
+        let old = layouts[index].modules
+        guard new != old else { return }
+        let turnedOn = ModuleID.allCases.filter { old.side(of: $0) == nil && new.side(of: $0) != nil }
+        layouts[index].modules = new
+        changed()
+        // After the switch has moved: the module's permission request, if it needs one.
+        for module in turnedOn {
+            DispatchQueue.main.async { ModulePermissions.moduleTurnedOn(module, in: id) }
+        }
+    }
+
+    // MARK: Layouts
+
+    /// Makes a layout: a copy of `source`'s modules, or empty panels with `source`
+    /// nil. `apps` move to it from any layout they were in. Returns its id.
+    @discardableResult
+    func addLayout(name: String, from source: String?, apps: [String] = []) -> String {
+        var modules = source.flatMap(named)?.modules
+            ?? ModuleLayout(left: [], right: [], priority: layouts[0].modules.priority)
+        if source == nil { modules.sizes = layouts[0].modules.sizes }
+        let layout = NamedLayout(id: UUID().uuidString, name: uniqueName(name), modules: modules)
+        layouts.append(layout)
+        for app in apps { removeApp(app) }
+        layouts[layouts.count - 1].apps = apps
+        changed()
+        return layout.id
+    }
+
+    func rename(_ id: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let index = layouts.firstIndex(where: { $0.id == id }), !layouts[index].isDefault,
+              !name.isEmpty, name != layouts[index].name else { return }
+        layouts[index].name = uniqueName(name, except: id)
+        changed()
+    }
+
+    /// A copy of the layout's modules, without its apps (an app has one layout).
+    @discardableResult
+    func duplicate(_ id: String) -> String? {
+        guard let layout = named(id) else { return nil }
+        return addLayout(name: layout.name, from: id)
+    }
+
+    /// Its apps go back to Default.
+    func delete(_ id: String) {
+        guard let index = layouts.firstIndex(where: { $0.id == id }), !layouts[index].isDefault else { return }
+        layouts.remove(at: index)
+        changed()
+    }
+
+    /// Gives an app its own layout, moving it from the one it had; `layoutID` nil
+    /// (or Default) takes its own layout away.
+    func assign(app bundleID: String, to layoutID: String?) {
+        removeApp(bundleID)
+        if let layoutID, let index = layouts.firstIndex(where: { $0.id == layoutID }), !layouts[index].isDefault {
+            layouts[index].apps.append(bundleID)
+        }
+        changed()
+    }
+
+    private func removeApp(_ bundleID: String) {
+        for index in layouts.indices { layouts[index].apps.removeAll { $0 == bundleID } }
+    }
+
+    /// Switches the panels to a layout (from `LayoutSwitcher`).
+    func activate(_ id: String) {
+        let id = named(id) == nil ? NamedLayout.defaultID : id
+        guard id != activeID else { return }
+        activeID = id
+        debugLog("layout: showing \(active.name)")
+        NotificationCenter.default.post(name: Self.activeDidChange, object: self)
+    }
+
+    /// "Coding", or "Coding 2" when there's a Coding already.
+    func uniqueName(_ base: String, except id: String? = nil) -> String {
+        let base = base.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Layout" : base
+        let taken = Set(layouts.filter { $0.id != id }.map { $0.name.lowercased() })
+        guard taken.contains(base.lowercased()) else { return base }
+        var number = 2
+        while taken.contains("\(base) \(number)".lowercased()) { number += 1 }
+        return "\(base) \(number)"
+    }
+
+    private func changed() {
+        if named(activeID) == nil { activeID = NamedLayout.defaultID } // the one showing was deleted
         save()
         NotificationCenter.default.post(name: Self.didChange, object: self)
-        // After the switch has moved: the module's permission request, if it needs one.
-        for id in turnedOn {
-            DispatchQueue.main.async { ModulePermissions.moduleTurnedOn(id) }
-        }
     }
 
     // MARK: Saving
 
-    /// Saved with the list of modules SpeedDock knew about, so a module the user took
-    /// out stays out, while a module added in a later version gets its default place.
+    /// Each layout is saved with the list of modules SpeedDock knew about, so a module
+    /// the user took out stays out, while a module added in a later version gets its
+    /// default place.
     private func save() {
-        UserDefaults.standard.set([
+        UserDefaults.standard.set(Self.encode(layouts[0].modules), forKey: Self.defaultsKey)
+        let others = named.map { layout -> [String: Any] in
+            ["id": layout.id, "name": layout.name, "apps": layout.apps, "layout": Self.encode(layout.modules)]
+        }
+        if others.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.layoutsKey)
+        } else {
+            UserDefaults.standard.set(others, forKey: Self.layoutsKey)
+        }
+    }
+
+    private static func encode(_ layout: ModuleLayout) -> [String: Any] {
+        [
             "left": layout.left.map(\.rawValue),
             "right": layout.right.map(\.rawValue),
             "priority": layout.priority.map(\.rawValue),
@@ -490,11 +635,25 @@ final class ModuleSettings {
             "rightOn": layout.rightOn,
             "sizes": Dictionary(uniqueKeysWithValues: layout.sizes.map { ($0.key.rawValue, $0.value) }),
             "known": ModuleID.allCases.map(\.rawValue),
-        ], forKey: Self.defaultsKey)
+        ]
     }
 
-    private static func load() -> ModuleLayout {
-        guard let saved = UserDefaults.standard.dictionary(forKey: defaultsKey) else { return .standard }
+    private static func load() -> [NamedLayout] {
+        let defaults = UserDefaults.standard
+        let main = defaults.dictionary(forKey: defaultsKey).map(decode) ?? .standard
+        var layouts = [NamedLayout(id: NamedLayout.defaultID, name: "Default", modules: main)]
+        var seenApps = Set<String>()
+        for saved in defaults.array(forKey: layoutsKey) as? [[String: Any]] ?? [] {
+            guard let id = saved["id"] as? String, id != NamedLayout.defaultID,
+                  !layouts.contains(where: { $0.id == id }),
+                  let name = saved["name"] as? String, let modules = saved["layout"] as? [String: Any] else { continue }
+            let apps = (saved["apps"] as? [String] ?? []).filter { seenApps.insert($0).inserted }
+            layouts.append(NamedLayout(id: id, name: name, modules: decode(modules), apps: apps))
+        }
+        return layouts
+    }
+
+    private static func decode(_ saved: [String: Any]) -> ModuleLayout {
         func ids(_ key: String) -> [ModuleID] {
             (saved[key] as? [String] ?? []).compactMap(ModuleID.init(rawValue:))
         }

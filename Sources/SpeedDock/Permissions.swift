@@ -7,10 +7,10 @@ import AppKit
 /// `DockTracker` asks for it on the first launch.)
 @MainActor
 enum ModulePermissions {
-    /// Called when the user turns a module on in Settings.
-    static func moduleTurnedOn(_ id: ModuleID) {
+    /// Called when the user turns a module on in Settings (in `layoutID`).
+    static func moduleTurnedOn(_ id: ModuleID, in layoutID: String? = nil) {
         debugLog("permissions: \(id.rawValue) turned on")
-        if !isGranted(for: id) { request(for: id) }
+        if !isGranted(for: id) { request(for: id, in: layoutID) }
     }
 
     /// Whether the module has what it needs. True for modules that need nothing.
@@ -24,8 +24,8 @@ enum ModulePermissions {
     }
 
     /// Explains why the module needs its permission. "Open Privacy Settings" goes
-    /// there; "Not Now" turns the module off.
-    static func request(for id: ModuleID) {
+    /// there; "Not Now" turns the module off in `layoutID` (nil: the one showing).
+    static func request(for id: ModuleID, in layoutID: String? = nil) {
         let opened: Bool
         switch id {
         case .touchScreen:
@@ -68,7 +68,7 @@ enum ModulePermissions {
         if !opened {
             debugLog("permissions: \(id.rawValue) declined, turning it off")
             // Not right away: this can run inside the module's own button click.
-            DispatchQueue.main.async { ModuleSettings.shared.setEnabled(id, false) }
+            DispatchQueue.main.async { ModuleSettings.shared.setEnabled(id, false, in: layoutID) }
         }
     }
 

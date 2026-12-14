@@ -30,9 +30,10 @@ space runs out, you decide which modules hide first.
 | Window Presets | Save where your windows are and put them back with a click. |
 | CPU & Memory | How busy the processor and memory are: two bars (Small), two rings (Medium), or a CPU graph and a memory ring (Large). Click it for the CPU history and load, what the memory is used for, memory pressure and swap. |
 
-Turn modules on or off in Settings › Modules, drag them between panels in Settings ›
-Panels, and choose which ones hide first in Settings › Priority. Touch Screen and Logo
-Light only appear on Macs with that hardware.
+Settings › Layout shows both panels next to the Dock: drag modules there to move or
+reorder them, and turn a panel off with the switch under it. Below that, the Modules tab
+turns modules on or off, and the Priority tab chooses which ones hide first when the
+Dock grows. Touch Screen and Logo Light only appear on Macs with that hardware.
 
 CPU & Memory, Pomodoro and Days Counter come in three sizes: one, two or three icons
 wide, picked next to their switch. Pomodoro shows a ring with the minutes left (Small),
@@ -51,6 +52,23 @@ The panels' look is up to you: plain symbols on glass that matches the Dock (top
 coloured icons on tinted glass (bottom), among other combinations in Settings › General.
 
 ![The same panels in two styles: plain symbols on Dock glass, and coloured icons on red tinted glass](docs/images/styles.jpg)
+
+## Per-app layouts
+
+Give an app its own layout, and the panels switch to it when that app comes to the
+front: a CPU graph and Localhost for your editor, the Color Picker and the File Shelf
+for a design app. Your first layout is **Default**, used by every app without its own.
+
+Make another with **New Layout…** in the Settings sidebar, as a copy of one you have or
+with empty panels, and pick the apps that use it. Right-click a panel to see which layout
+is showing, give the app in front a layout, or edit the one showing. Settings › Per-App
+Layouts lists every app with its layout.
+
+The panels switch a moment after an app comes to the front (0.3 seconds unless you
+change it), so ⌘-Tabbing past an app doesn't flash its layout. Apps without a layout
+use Default, or keep the last layout shown if you choose that. A module that's hidden in
+one layout keeps running when another layout uses it: a Pomodoro keeps counting and the
+Clipboard keeps its history.
 
 ## Features
 
