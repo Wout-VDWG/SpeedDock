@@ -30,8 +30,9 @@ space runs out, you decide which modules hide first.
 | Window Presets | Save where your windows are and put them back with a click. |
 | CPU & Memory | How busy the processor and memory are: two bars (Small), two rings (Medium), or a CPU graph and a memory ring (Large). Click it for the CPU history and load, what the memory is used for, memory pressure and swap. |
 
-Settings › Layout shows both panels next to the Dock: drag modules there to move or
-reorder them, and turn a panel off with the switch under it. Below that, the Modules tab
+Each layout has a page in Settings (Default, to start with) that shows both panels next
+to the Dock: drag modules there to move or reorder them, and turn a panel off with the
+switch under it. Below that, the Modules tab
 turns modules on or off, and the Priority tab chooses which ones hide first when the
 Dock grows. Touch Screen and Logo Light only appear on Macs with that hardware.
 
