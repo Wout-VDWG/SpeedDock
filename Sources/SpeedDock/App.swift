@@ -44,6 +44,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var rightRow = ModuleRow(in: panels.rightContent, side: .right)
     /// The modules currently in a panel. Unused ones aren't created at all.
     private var modules: [ModuleID: PanelModule] = [:]
+    /// Each loaded module's width and height: a widget's length follows its size.
+    private var frames: [ModuleID: (width: NSLayoutConstraint, height: NSLayoutConstraint)] = [:]
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         tracker.onChange = { [panels] layout, animation in panels.update(layout, animation: animation) }
@@ -69,6 +71,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             rightRow.squeeze = points
         }
         DebugHooks.shared.snapshot = { [unowned self] in snapshotButtons() }
+        DebugHooks.shared.hidePanels = { [panels] seconds in panels.debugHide(for: seconds) }
         DebugHooks.shared.panelScroll = { [unowned self] side, points in
             (side == 0 ? leftRow : rightRow).debugScroll(by: points)
         }
@@ -85,7 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // With scrolling on, nothing needs to hide: every module in a panel is shown.
         func shown(_ ids: [ModuleID], on: Bool, row: ModuleRow) -> [ModuleID] {
             guard on else { return [] }
-            return PanelPrefs.scrolling ? ids : row.fitting(ids, priority: layout.priority)
+            return PanelPrefs.scrolling ? ids : row.fitting(ids, priority: layout.priority, size: layout.size(of:))
         }
         let left = shown(layout.left, on: layout.leftOn, row: leftRow)
         let right = shown(layout.right, on: layout.rightOn, row: rightRow)
@@ -96,11 +99,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard turnedOff || module.canUnload else { continue }
             module.shutDown(turnedOff ? .turnedOff : .outOfRoom)
             modules[id] = nil
+            frames[id] = nil
         }
         leftRow.clear()
         rightRow.clear()
-        leftRow.show(left.map { (modules[$0] ?? makeModule($0)).view })
-        rightRow.show(right.map { (modules[$0] ?? makeModule($0)).view })
+        for (row, ids) in [(leftRow, left), (rightRow, right)] {
+            row.show(ids.map { view(for: $0, size: layout.size(of: $0)) },
+                     size: ids.reduce(0) { $0 + layout.size(of: $1) })
+        }
         debugLog("modules loaded: \(modules.keys.map(\.rawValue).sorted())")
     }
 
@@ -121,7 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let views = ids.compactMap { modules[$0]?.view }
             let stack = NSStackView(views: views)
             stack.spacing = ModuleRow.spacing
-            let size = NSSize(width: CGFloat(views.count) * (ModuleRow.buttonSize + ModuleRow.spacing) + 24, height: 80)
+            let length = ids.filter { modules[$0] != nil }.reduce(0) { $0 + layout.size(of: $1) }
+            let size = NSSize(width: ModuleRow.length(size: length) + ModuleRow.spacing + 24, height: 80)
             let container = NSView(frame: NSRect(origin: .zero, size: size))
             container.appearance = NSApp.effectiveAppearance
             stack.frame = container.bounds.insetBy(dx: 12, dy: 12)
@@ -135,25 +142,52 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? rep.representation(using: .png, properties: [:])?.write(to: url)
             debugLog("snapshot \(side) → \(url.path)")
         }
+        // Widgets drawn as columns too, as they are beside a Dock on the left or right
+        // (`applyModuleLayout` below sizes them back).
+        for (id, module) in modules {
+            guard let face = module.view.panelButton as? WidgetView, let frame = frames[id] else { continue }
+            for size in id.sizes {
+                frame.width.constant = ModuleRow.buttonSize
+                frame.height.constant = ModuleRow.length(size: size)
+                face.superview?.layoutSubtreeIfNeeded()
+                guard let rep = face.bitmapImageRepForCachingDisplay(in: face.bounds) else { continue }
+                face.cacheDisplay(in: face.bounds, to: rep)
+                let url = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("speeddock-snapshot-\(id.rawValue)-column-\(size).png")
+                try? rep.representation(using: .png, properties: [:])?.write(to: url)
+                debugLog("snapshot \(id.rawValue) column \(size) → \(url.path)")
+            }
+        }
         applyModuleLayout()
+    }
+
+    /// The module's view, loading the module if it isn't yet, sized to `size` icons
+    /// along the panel (a row beside a bottom Dock, a column beside a side Dock).
+    private func view(for id: ModuleID, size: Int) -> NSView {
+        let view = (modules[id] ?? makeModule(id)).view
+        let length = ModuleRow.length(size: size)
+        let vertical = leftRow.vertical
+        frames[id]?.width.constant = vertical ? ModuleRow.buttonSize : length
+        frames[id]?.height.constant = vertical ? length : ModuleRow.buttonSize
+        return view
     }
 
     private func makeModule(_ id: ModuleID) -> PanelModule {
         let module = id.make()
-        module.view.iconButton?.moduleColor = id.color // for the Colored style
+        module.view.panelButton?.moduleColor = id.color // for the Colored style
         module.view.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            module.view.widthAnchor.constraint(equalToConstant: ModuleRow.buttonSize),
-            module.view.heightAnchor.constraint(equalToConstant: ModuleRow.buttonSize),
-        ])
+        let frame = (width: module.view.widthAnchor.constraint(equalToConstant: ModuleRow.buttonSize),
+                     height: module.view.heightAnchor.constraint(equalToConstant: ModuleRow.buttonSize))
+        NSLayoutConstraint.activate([frame.width, frame.height])
+        frames[id] = frame
         modules[id] = module
         return module
     }
 }
 
 extension NSView {
-    /// The module's button: the view itself or the first one inside it.
-    var iconButton: IconButton? {
-        self as? IconButton ?? subviews.lazy.compactMap(\.iconButton).first
+    /// The module's button or widget: the view itself or the first one inside it.
+    var panelButton: PanelButton? {
+        self as? PanelButton ?? subviews.lazy.compactMap(\.panelButton).first
     }
 }

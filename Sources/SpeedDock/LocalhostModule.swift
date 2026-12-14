@@ -136,7 +136,8 @@ final class LocalhostModule: NSObject, PanelModule {
             }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(refresh),
-                                               name: ModuleOptions.didChange, object: ModuleID.localhost.rawValue)
+                                               name: ModuleOptions.didChange,
+                                               object: ModuleOptions.object(.localhost))
         DebugHooks.shared.register("localhostButton", button)
         DebugHooks.shared.scanPorts = { [weak self] in self?.refresh() }
         refresh()

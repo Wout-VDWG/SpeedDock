@@ -19,17 +19,33 @@ space runs out, you decide which modules hide first.
 | Magnifier | A loupe that follows the pointer. |
 | Localhost | Dev servers running on this Mac. |
 | Day Progress | How much of your workday is left. |
+| Days Counter | Days until a date, or since it: before the day it counts the days left, after it the days since. Click it to pick the date on a calendar and give it a name, like Holiday. |
 | Stopwatch | Time how long something takes. |
+| Pomodoro | Focus in rounds, with a break after each: 25 minutes of focus, a 5-minute break, and a 15-minute break after every fourth round (all four are options). Click to start, pause or resume. When time's up it pulses until you click it to start the next segment; right-click to pause, skip or reset. |
 | Shortcuts | Run your Shortcuts with one click. |
 | Lock Screen | Locks the Mac right away. |
 | Appearance | Switch the Mac between Light, Dark and Automatic. |
 | Touch Screen | Turn the touch display on or off. |
 | Logo Light | Dim or turn off the glowing logo on the lid. |
 | Window Presets | Save where your windows are and put them back with a click. |
+| CPU & Memory | How busy the processor and memory are: two bars (Small), two rings (Medium), or a CPU graph and a memory ring (Large). Click it for the CPU history and load, what the memory is used for, memory pressure and swap. |
 
 Turn modules on or off in Settings › Modules, drag them between panels in Settings ›
 Panels, and choose which ones hide first in Settings › Priority. Touch Screen and Logo
 Light only appear on Macs with that hardware.
+
+CPU & Memory, Pomodoro and Days Counter come in three sizes: one, two or three icons
+wide, picked next to their switch. Pomodoro shows a ring with the minutes left (Small),
+adds the time left beside it (Medium), and when the segment ends (Large). Days Counter
+shows the number of days (Small), adds a calendar page with the date (Medium), and what
+it counts to, like "days until Holiday" (Large).
+
+CPU & Memory and Days Counter are off until you turn them on; Days Counter has nothing
+to count until you choose a date. CPU & Memory only updates while you can see it: when
+the Dock hides, a full-screen app covers the panel or the display sleeps, it stops
+measuring until it's back. Days Counter runs no timer at all: it redraws when the day
+changes. Pomodoro's time runs on while it's out of sight, but it only
+redraws while you can see it.
 
 The panels' look is up to you: plain symbols on glass that matches the Dock (top), or
 coloured icons on tinted glass (bottom), among other combinations in Settings › General.
@@ -173,7 +189,7 @@ keep their permissions when they update.
 
 ## Efficiency
 
-SpeedDock is written to be as resource-light as it can possibly be. It's designed to replace many separate single-purpose background apps with a single, efficient package. The idle app uses only about 20 MB of RAM with all modules loaded.
+SpeedDock is written to be as resource-light as it can possibly be. A module that's off, or has no room in its panel, isn't loaded at all. It's designed to replace many separate single-purpose background apps with a single, efficient package. The idle app uses only about 20 MB of RAM with all modules loaded.
 
 For reference, tools like [DockAnchor](https://github.com/bwya77/DockAnchor) use more RAM for their single purpose than all of SpeedDock, where that's just one of many features.
 

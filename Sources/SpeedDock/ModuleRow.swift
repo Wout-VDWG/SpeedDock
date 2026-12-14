@@ -1,10 +1,11 @@
 import AppKit
 
-/// A panel's row of module buttons. It starts next to the Dock and grows outwards:
-/// sideways beside a bottom Dock, up or down from a Dock on the side.
-/// It works out how many buttons fit at the panel's current length; the app then
-/// loads only the modules that fit (the most important first) and unloads the rest,
-/// so a module without room costs nothing until the panel grows again.
+/// A panel's row of module buttons and widgets. It starts next to the Dock and grows
+/// outwards: sideways beside a bottom Dock, up or down from a Dock on the side.
+/// It works out how many icons fit at the panel's current length (a widget takes
+/// one to three); the app then loads only the modules that fit (the most important
+/// first) and unloads the rest, so a module without room costs nothing until the
+/// panel grows again.
 @MainActor
 final class ModuleRow {
     /// Size of a button, its inset from the panel's ends (the same as from its
@@ -12,6 +13,12 @@ final class ModuleRow {
     static let buttonSize: CGFloat = 56
     static let inset: CGFloat = 12
     static let spacing: CGFloat = 4
+
+    /// The length of something `size` icons long: the icons and the gaps between
+    /// them, so a widget takes exactly the room of that many buttons.
+    static func length(size: Int) -> CGFloat {
+        CGFloat(size) * buttonSize + CGFloat(max(size - 1, 0)) * spacing
+    }
 
     /// Called when the number of buttons that fit changes.
     var onCapacityChange: (() -> Void)?
@@ -42,8 +49,10 @@ final class ModuleRow {
     /// The visible length the scroll position was last laid out for: the position
     /// is read against it, since the panel may have changed size since.
     private var laidOutVisible: CGFloat = 0
-    /// How many buttons fit at the current length (none until the panel has a size).
+    /// How many icons fit at the current length (none until the panel has a size).
     private(set) var capacity = 0
+    /// How many icons long the items shown now are together.
+    private var shownSize = 0
     private var currentLength: CGFloat = 0
     /// Debug only: pretends the panel is this much shorter.
     var squeeze: CGFloat = 0 { didSet { fit(length: currentLength) } }
@@ -68,9 +77,16 @@ final class ModuleRow {
     /// and the top of the one below it ("right").
     private var startsAtFarEnd: Bool { side == .left }
 
-    /// The modules of `ids` that fit, keeping the most important; in row order.
-    func fitting(_ ids: [ModuleID], priority: [ModuleID]) -> [ModuleID] {
-        let kept = Set(priority.filter(ids.contains).prefix(capacity))
+    /// The modules of `ids` that fit, in row order. The most important go first; a
+    /// widget too long for the room that's left is skipped, and the room goes to
+    /// smaller ones further down the priority list instead of staying empty.
+    func fitting(_ ids: [ModuleID], priority: [ModuleID], size: (ModuleID) -> Int) -> [ModuleID] {
+        var room = capacity
+        var kept = Set<ModuleID>()
+        for id in priority where ids.contains(id) && size(id) <= room {
+            kept.insert(id)
+            room -= size(id)
+        }
         return ids.filter(kept.contains)
     }
 
@@ -83,8 +99,10 @@ final class ModuleRow {
         }
     }
 
-    /// Shows these buttons, the first next to the Dock. Call `clear()` first.
-    func show(_ views: [NSView]) {
+    /// Shows these buttons, the first next to the Dock; `size` is how many icons long
+    /// they are together. Call `clear()` first.
+    func show(_ views: [NSView], size: Int) {
+        shownSize = size
         // A vertical stack always runs top to bottom, so the panel above the Dock
         // lists its buttons the other way round.
         (vertical && startsAtFarEnd ? views.reversed() : views).forEach(stack.addArrangedSubview)
@@ -137,8 +155,7 @@ final class ModuleRow {
     private func layoutScroll() {
         scrollView.tile()
         let clip = scrollView.contentView
-        let count = CGFloat(stack.arrangedSubviews.count)
-        let buttons = count == 0 ? 0 : count * Self.buttonSize + (count - 1) * Self.spacing
+        let buttons = Self.length(size: shownSize)
         // Positions along the row, measured in the clip view's own axis. Document
         // views aren't flipped, so y runs upwards: the far end of a column is its top.
         let visible = length(of: clip.bounds.size)
@@ -236,7 +253,7 @@ final class PanelScrollView: NSScrollView {
     /// Buttons slide under a still pointer while scrolling; fix their hover state.
     override func reflectScrolledClipView(_ clipView: NSClipView) {
         super.reflectScrolledClipView(clipView)
-        documentView?.descendantIconButtons.forEach { $0.refreshHover() }
+        documentView?.descendantPanelButtons.forEach { $0.refreshHover() }
     }
 
     func scroll(byPoints points: CGFloat) {
@@ -255,8 +272,8 @@ final class PanelScrollView: NSScrollView {
 }
 
 extension NSView {
-    /// Every module button inside this view.
-    var descendantIconButtons: [IconButton] {
-        subviews.flatMap { ($0 as? IconButton).map { [$0] } ?? $0.descendantIconButtons }
+    /// Every module button and widget inside this view.
+    var descendantPanelButtons: [PanelButton] {
+        subviews.flatMap { ($0 as? PanelButton).map { [$0] } ?? $0.descendantPanelButtons }
     }
 }

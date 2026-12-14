@@ -47,6 +47,10 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.prioritydrag"), object: nil)
         center.addObserver(self, selector: #selector(stopwatchClickNow),
                            name: NSNotification.Name("com.speeddock.debug.stopwatch"), object: nil)
+        center.addObserver(self, selector: #selector(pomodoroNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.pomodoro"), object: nil)
+        center.addObserver(self, selector: #selector(daysCounterNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.dayscounter"), object: nil)
         center.addObserver(self, selector: #selector(scanPortsNow),
                            name: NSNotification.Name("com.speeddock.debug.scanports"), object: nil)
         center.addObserver(self, selector: #selector(closeSettings),
@@ -75,12 +79,22 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.presets"), object: nil)
         center.addObserver(self, selector: #selector(press(_:)),
                            name: NSNotification.Name("com.speeddock.debug.press"), object: nil)
+        center.addObserver(self, selector: #selector(hidePanelsNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.hidepanels"), object: nil)
+    }
+
+
+    /// Set by the app: takes the panels off screen for `seconds`, as when the Dock hides.
+    var hidePanels: ((TimeInterval) -> Void)?
+
+    @objc private func hidePanelsNow(_ note: Notification) {
+        hidePanels?((note.userInfo?["seconds"] as? NSNumber)?.doubleValue ?? 5)
     }
 
     /// Runs a registered button's click action in-process (userInfo `["name": …]`, a
     /// name from `register`), without posting events: safe while the Mac is in use.
     @objc private func press(_ note: Notification) {
-        guard let name = note.userInfo?["name"] as? String, let button = named[name]?()?.iconButton else { return }
+        guard let name = note.userInfo?["name"] as? String, let button = named[name]?()?.panelButton else { return }
         debugLog("debug press \(name)")
         button.onClick?()
     }
@@ -142,11 +156,15 @@ final class DebugHooks: NSObject {
     }
 
     /// Places module number `module` (in `ModuleID.allCases`): side 0 = left,
-    /// 1 = right, 2 = not used.
+    /// 1 = right, 2 = not used. With `size` (and no side), resizes the module instead.
     @objc private func place(_ note: Notification) {
         guard let module = (note.userInfo?["module"] as? NSNumber)?.intValue,
-              let side = (note.userInfo?["side"] as? NSNumber)?.intValue,
               ModuleID.allCases.indices.contains(module) else { return }
+        if let size = (note.userInfo?["size"] as? NSNumber)?.intValue {
+            ModuleSettings.shared.setSize(ModuleID.allCases[module], size)
+            return
+        }
+        guard let side = (note.userInfo?["side"] as? NSNumber)?.intValue else { return }
         let index = (note.userInfo?["index"] as? NSNumber)?.intValue ?? .max
         ModuleSettings.shared.place(ModuleID.allCases[module], on: side == 0 ? .left : side == 1 ? .right : nil,
                                     at: index)
@@ -174,10 +192,10 @@ final class DebugHooks: NSObject {
         guard let x = (note.userInfo?["x"] as? NSNumber)?.doubleValue,
               let y = (note.userInfo?["y"] as? NSNumber)?.doubleValue,
               let primary = NSScreen.screens.first else {
-            IconButton.debugPointer = nil
+            PanelButton.debugPointer = nil
             return
         }
-        IconButton.debugPointer = NSPoint(x: x, y: primary.frame.maxY - y)
+        PanelButton.debugPointer = NSPoint(x: x, y: primary.frame.maxY - y)
     }
 
     /// Debug only: changes a Settings › General option by name (for tests).
@@ -218,6 +236,30 @@ final class DebugHooks: NSObject {
     var stopwatchClick: (() -> Void)?
 
     @objc private func stopwatchClickNow() { stopwatchClick?() }
+
+    /// Set by the Pomodoro module: makes the segment end in `seconds` (userInfo
+    /// `["seconds": …]`, default 3), starting it if needed, to test the end quickly.
+    var pomodoroEndIn: ((TimeInterval) -> Void)?
+
+    @objc private func pomodoroNow(_ note: Notification) {
+        pomodoroEndIn?((note.userInfo?["seconds"] as? NSNumber)?.doubleValue ?? 3)
+    }
+
+    /// Sets the Days Counter's date (userInfo `["date": "2026-12-24"]`, "" for none)
+    /// and name (`["name": …]`), as its popup would.
+    @objc private func daysCounterNow(_ note: Notification) {
+        if let name = note.userInfo?["name"] as? String {
+            UserDefaults.standard.set(name, forKey: DaysCounterModule.nameKey)
+        }
+        if let date = note.userInfo?["date"] as? String {
+            if date.isEmpty {
+                UserDefaults.standard.removeObject(forKey: DaysCounterModule.dateKey)
+            } else {
+                UserDefaults.standard.set(date, forKey: DaysCounterModule.dateKey)
+            }
+        }
+        ModuleOptions.changed(.daysCounter)
+    }
 
     /// Set by the Localhost module: scans ports now (the result is logged).
     var scanPorts: (() -> Void)?

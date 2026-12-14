@@ -1,6 +1,7 @@
 import AppKit
 
-/// A glass popup above a panel button (the clipboard history, the file shelf).
+/// A glass popup above a panel button (the clipboard history, the file shelf, a
+/// widget's details).
 ///
 /// It never takes focus from the app you're in. It closes on Escape, on a click
 /// outside it and its button, or when its owner calls `close()`.
@@ -15,16 +16,16 @@ final class PopupController: NSObject {
     var keyboardFocus: (() -> NSView?)?
 
     private(set) var panel: PopupPanel?
-    private(set) weak var anchor: IconButton?
+    private(set) weak var anchor: PanelButton?
     private var monitors: [Any] = []
 
     var isOpen: Bool { panel?.isVisible == true }
 
-    func toggle(from button: IconButton) {
+    func toggle(from button: PanelButton) {
         if isOpen { close() } else { open(from: button) }
     }
 
-    func open(from button: IconButton) {
+    func open(from button: PanelButton) {
         anchor = button
         if panel == nil { panel = PopupPanel() }
         reload()
@@ -202,8 +203,8 @@ enum PopupLayout {
     static let rowHeight: CGFloat = 48
     static let maxListHeight: CGFloat = 6.5 * rowHeight // scrolls beyond ~6 rows
 
-    /// The popup's vertical stack, fixed to the popup width.
-    static func container() -> NSStackView {
+    /// The popup's vertical stack, fixed to the popup width (or `width`).
+    static func container(width: CGFloat = PopupLayout.width) -> NSStackView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading

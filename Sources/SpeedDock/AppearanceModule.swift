@@ -109,7 +109,8 @@ final class AppearanceModule: NSObject, PanelModule, NSMenuDelegate {
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(update),
                                                             name: SystemAppearance.themeChanged, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(update),
-                                               name: ModuleOptions.didChange, object: ModuleID.appearance.rawValue)
+                                               name: ModuleOptions.didChange,
+                                               object: ModuleOptions.object(.appearance))
         UserDefaults.standard.addObserver(self, forKeyPath: SystemAppearance.automaticKey, context: nil)
         DebugHooks.shared.register("appearanceButton", button)
         DebugHooks.shared.appearanceClick = { [weak self] in self?.button.onClick?() }

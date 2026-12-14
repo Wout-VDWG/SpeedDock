@@ -42,7 +42,8 @@ final class DayProgressModule: NSObject, PanelModule, NSMenuDelegate {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         NotificationCenter.default.addObserver(self, selector: #selector(update),
-                                               name: ModuleOptions.didChange, object: ModuleID.dayProgress.rawValue)
+                                               name: ModuleOptions.didChange,
+                                               object: ModuleOptions.object(.dayProgress))
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(update),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(update),
@@ -183,7 +184,8 @@ final class ShortcutsModule: NSObject, PanelModule, NSMenuDelegate {
         button.onClick = { [unowned self] in clicked() }
         updateTooltip()
         NotificationCenter.default.addObserver(self, selector: #selector(updateTooltip),
-                                               name: ModuleOptions.didChange, object: ModuleID.shortcuts.rawValue)
+                                               name: ModuleOptions.didChange,
+                                               object: ModuleOptions.object(.shortcuts))
     }
 
     func shutDown(_ reason: UnloadReason) { errorReset?.cancel() }

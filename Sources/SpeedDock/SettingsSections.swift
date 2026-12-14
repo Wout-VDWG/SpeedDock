@@ -2,15 +2,17 @@ import AppKit
 
 // MARK: - Modules
 
-/// Every module with an on/off switch, and an Options button for those with options.
+/// Every module, grouped by `ModuleCategory`, with an on/off switch, a size for those
+/// that come in more than one, and an Options button for those with options.
 final class ModulesSection: SettingsSection {
     private var switches: [ModuleID: NSSwitch] = [:]
+    private var sizes: [ModuleID: NSPopUpButton] = [:]
     private var settings: ModuleSettings { .shared }
 
     init() {
         super.init(title: "Modules",
-                   subtitle: "Turn modules on or off. Modules that are on appear in the panels.")
-        addFullWidth(SettingsList(rows: ModuleID.allCases.map(row(for:))))
+                   subtitle: "Turn modules on or off. Modules that are on appear in the panels. A few come in more than one size.")
+        addFullWidth(SettingsList(groups: ModuleCategory.allCases.map { ($0.title, $0.modules.map(row(for:))) }))
         reload()
         NotificationCenter.default.addObserver(self, selector: #selector(reload),
                                                name: ModuleSettings.didChange, object: nil)
@@ -24,6 +26,9 @@ final class ModulesSection: SettingsSection {
             control.state = on ? .on : .off
             // Missing hardware: can't be turned on, but one that's on can be turned off.
             control.isEnabled = on || id.isSupported
+        }
+        for (id, popup) in sizes {
+            popup.selectItem(at: id.sizes.firstIndex(of: settings.layout.size(of: id)) ?? 0)
         }
     }
 
@@ -46,6 +51,21 @@ final class ModulesSection: SettingsSection {
         control.setAccessibilityLabel(id.title)
 
         var views: [NSView] = [SymbolTile(symbol: id.symbol, color: id.color, size: 30), text, NSView()]
+        if id.isResizable {
+            let popup = NSPopUpButton()
+            popup.controlSize = .small
+            for size in id.sizes {
+                popup.addItem(withTitle: ModuleSize.title(size))
+                popup.lastItem?.toolTip = ModuleSize.detail(size)
+            }
+            popup.toolTip = "How much room it takes in its panel"
+            popup.setAccessibilityLabel("\(id.title) size")
+            OptionsUI.bind(popup) { [unowned self, unowned popup] in
+                settings.setSize(id, id.sizes[popup.indexOfSelectedItem])
+            }
+            sizes[id] = popup
+            views.append(popup)
+        }
         if id.hasOptions {
             let options = NSButton(title: "Options…", target: nil, action: nil)
             options.controlSize = .small
@@ -61,29 +81,30 @@ final class ModulesSection: SettingsSection {
         row.spacing = 12
         row.alignment = .centerY
         row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 14)
-        row.heightAnchor.constraint(equalToConstant: 52).isActive = true
+        row.heightAnchor.constraint(equalToConstant: Self.rowHeight).isActive = true
         return row
     }
+
+    private static let rowHeight: CGFloat = 52
 }
 
-/// Rows in a rounded group with dividers; scrolls when taller than `maxHeight`.
-final class SettingsList: GroupBox {
-    init(rows: [NSView]) {
+/// Groups of rows, each under a heading in a rounded box with dividers, like System
+/// Settings. Scrolls when the window is too short for them.
+final class SettingsList: NSView {
+    init(groups: [(title: String, rows: [NSView])]) {
         super.init(frame: .zero)
         let stack = NSStackView()
         stack.orientation = .vertical
+        stack.alignment = .leading
         stack.spacing = 0
-        for (index, row) in rows.enumerated() {
-            if index > 0 {
-                let line = NSBox()
-                line.boxType = .separator
-                let holder = NSStackView(views: [line])
-                holder.edgeInsets = NSEdgeInsets(top: 0, left: 54, bottom: 0, right: 14)
-                stack.addArrangedSubview(holder)
-                holder.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
-            }
-            stack.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        for (title, rows) in groups where !rows.isEmpty {
+            let heading = SettingsSection.heading(title)
+            stack.addArrangedSubview(heading)
+            stack.setCustomSpacing(8, after: heading)
+            let box = Self.box(rows)
+            stack.addArrangedSubview(box)
+            box.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            stack.setCustomSpacing(22, after: box)
         }
         let document = FlippedView()
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -103,8 +124,8 @@ final class SettingsList: GroupBox {
             stack.trailingAnchor.constraint(equalTo: document.trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: document.bottomAnchor),
             document.widthAnchor.constraint(equalTo: scroll.contentView.widthAnchor),
-            scroll.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            scroll.topAnchor.constraint(equalTo: topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
         ])
@@ -112,6 +133,35 @@ final class SettingsList: GroupBox {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// One group's rows in a rounded box, with a divider between rows.
+    private static func box(_ rows: [NSView]) -> GroupBox {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.spacing = 0
+        for (index, row) in rows.enumerated() {
+            if index > 0 {
+                let line = NSBox()
+                line.boxType = .separator
+                let holder = NSStackView(views: [line])
+                holder.edgeInsets = NSEdgeInsets(top: 0, left: 54, bottom: 0, right: 14)
+                stack.addArrangedSubview(holder)
+                holder.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+            }
+            stack.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        }
+        let box = GroupBox()
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+        ])
+        return box
+    }
 }
 
 // MARK: - Panels
@@ -211,6 +261,7 @@ final class PanelsSection: SettingsSection {
             settings.place(id, on: side, at: index + 1)
         })
         menu.addItem(.separator())
+        if id.isResizable { menu.addItem(ModuleSize.menuItem(for: id)) }
         menu.addItem(ActionMenuItem("Turn Off") { [unowned self] in settings.setEnabled(id, false) })
         return menu
     }
@@ -231,7 +282,7 @@ final class PrioritySection: SettingsSection {
 
     init() {
         super.init(title: "Priority",
-                   subtitle: "When the Dock grows and a panel runs out of room, modules hide from the bottom of this list up. Drag to reorder.")
+                   subtitle: "When the Dock grows and a panel runs out of room, modules hide from the bottom of this list up. A wide module that doesn't fit in the room that's left gives it to smaller ones below it. Drag to reorder.")
         list.onMove = { [unowned self] id, index in settings.prioritize(id, at: index) }
         list.menuForModule = { [unowned self] id in menu(for: id) }
 
@@ -279,7 +330,10 @@ final class PrioritySection: SettingsSection {
         let order = settings.layout.enabledByPriority
         let layout = settings.layout
         let edge = DockEdge.current
-        list.show(order) { id in (layout.side(of: id) ?? .left).name(edge) }
+        list.show(order) { id in
+            let panel = (layout.side(of: id) ?? .left).name(edge)
+            return id.isResizable ? "\(panel) · \(ModuleSize.detail(layout.size(of: id)))" : panel
+        }
         contentHeight.constant = CGFloat(order.count) * PriorityList.rowHeight
         box.isHidden = order.isEmpty
         empty.isHidden = !order.isEmpty
@@ -736,17 +790,19 @@ final class ModuleTray: NSView {
     private var ids: [ModuleID] = []
     private var laidOutWidth: CGFloat = 0
 
-    /// Tiles shrink, and drop their names, when a panel holds many modules.
+    /// Tiles shrink, and drop their names, when a panel holds many modules. A wide
+    /// module's tile is as long as the room it takes in the panel.
     func show(_ ids: [ModuleID]) {
         self.ids = ids
         tiles.forEach { $0.removeFromSuperview() }
         let width = bounds.width > 0 ? bounds.width : Self.width
         laidOutWidth = width
-        let count = CGFloat(max(ids.count, 1))
-        let room = width - 2 * Self.padding - Self.spacing * (count - 1)
-        let tileWidth = max(32, min(ModuleTile.fullWidth, (room / count).rounded(.down)))
+        let layout = ModuleSettings.shared.layout
+        let slots = CGFloat(max(ids.reduce(0) { $0 + layout.size(of: $1) }, 1))
+        let room = width - 2 * Self.padding - Self.spacing * (slots - 1)
+        let unit = max(32, min(ModuleTile.fullWidth, (room / slots).rounded(.down)))
         tiles = ids.map { id in
-            let tile = ModuleTile(id: id, width: tileWidth)
+            let tile = ModuleTile(id: id, unit: unit, size: layout.size(of: id))
             tile.menuProvider = { [weak self] in self?.menuForModule?(id) }
             tile.onDragChange = { [weak self] in self?.updatePlaceholder() }
             stack.addArrangedSubview(tile)
@@ -857,16 +913,21 @@ final class ModuleTile: NSView, NSDraggingSource {
     var menuProvider: (() -> NSMenu?)?
     var onDragChange: (() -> Void)?
     private var mouseDownPoint: NSPoint?
+    /// A module more than one icon wide: a faint outline shows how far it reaches.
+    private let isWide: Bool
 
+    /// `unit` is the width of one icon's room; a wide module's tile spans `size` of them.
     /// Narrower than full width, the tile shows only its icon (the name is in the tooltip).
-    init(id: ModuleID, width: CGFloat = fullWidth) {
+    init(id: ModuleID, unit: CGFloat = fullWidth, size: Int = 1) {
         self.id = id
+        let width = unit * CGFloat(size) + ModuleTray.spacing * CGFloat(size - 1)
+        isWide = size > 1
         super.init(frame: NSRect(x: 0, y: 0, width: width, height: Self.height))
-        let compact = width < Self.fullWidth - 4
+        let compact = unit < Self.fullWidth - 4
         toolTip = "\(id.title): \(id.summary)"
 
         // Drawn in the module style chosen in General, like the buttons in the panels.
-        let icon = SymbolTile(symbol: id.symbol, color: id.color, size: compact ? min(40, width - 2) : 40,
+        let icon = SymbolTile(symbol: id.symbol, color: id.color, size: compact ? min(40, unit - 2) : 40,
                               style: PanelPrefs.moduleStyle)
         let stack = NSStackView(views: [icon])
         if !compact {
@@ -899,6 +960,15 @@ final class ModuleTile: NSView, NSDraggingSource {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .openHand) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard isWide else { return }
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: 12, yRadius: 12)
+        NSColor.labelColor.withAlphaComponent(0.05).setFill()
+        path.fill()
+        NSColor.labelColor.withAlphaComponent(0.12).setStroke()
+        path.stroke()
+    }
 
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
     override func accessibilityPerformShowMenu() -> Bool {

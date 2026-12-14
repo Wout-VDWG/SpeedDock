@@ -1,10 +1,129 @@
 import AppKit
 
-/// A Dock-style icon button for the side panels: an SF Symbol with a soft
-/// highlight on hover and press. Works in non-activating panels (first click counts).
-final class IconButton: NSView {
+/// What every item in a panel has in common: a soft highlight on hover and press, a
+/// click action, a right-click menu and the icon colour from Settings › General.
+/// Works in non-activating panels (first click counts). `IconButton` draws a symbol
+/// in it; `WidgetView` draws a widget's face.
+class PanelButton: NSView {
     var onClick: (() -> Void)?
     var isActive = false { didSet { updateBackground() } }
+    /// The module's colour, for the Colored style.
+    var moduleColor: NSColor? { didSet { styleDidChange() } }
+
+    private var hovering = false
+    private var pressed = false
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = false // a badge may stick out past the rounded corner
+        applyIconColor()
+        setAccessibilityRole(.button)
+        NotificationCenter.default.addObserver(self, selector: #selector(prefsChanged),
+                                               name: PanelPrefs.didChange, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func prefsChanged() {
+        applyIconColor()
+        styleDidChange()
+    }
+
+    /// The module style, the icon colour or light/dark mode changed: subclasses
+    /// redraw in the new look.
+    func styleDidChange() {}
+
+    /// Applies Settings › General › Icon colour by drawing the button in Light or
+    /// Dark mode, so the symbol, hover highlight and High Contrast plate all match.
+    private func applyIconColor() {
+        let forced = PanelPrefs.iconColor.appearance
+        if appearance?.name != forced?.name { appearance = forced }
+    }
+
+    /// Opens a menu next to the button, towards the middle of the screen: above it
+    /// beside a bottom Dock, to its side beside a Dock on the left or right.
+    func popUp(_ menu: NSMenu) {
+        let point = switch (window as? SidePanel)?.edge ?? .bottom {
+        case .bottom: NSPoint(x: 0, y: bounds.height + 6)
+        case .left: NSPoint(x: bounds.width + 6, y: bounds.height)
+        case .right: NSPoint(x: -menu.size.width - 6, y: bounds.height)
+        }
+        menu.popUp(positioning: nil, at: point, in: self)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// Debug only: a pretend pointer position (screen points) for testing hover
+    /// without moving the real pointer.
+    static var debugPointer: NSPoint?
+
+    /// The button's own rectangle; `.inVisibleRect` would track the whole visible
+    /// strip when the button sits in a scrolling panel (see `refreshHover`).
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
+    }
+
+    /// Re-checks whether the pointer is over the button. Scrolling moves buttons under
+    /// a still pointer without any enter or exit events.
+    func refreshHover() {
+        guard let window else { return }
+        let screenPoint = Self.debugPointer ?? NSEvent.mouseLocation
+        let point = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
+        // Only the button's own rectangle, and only the part that isn't scrolled out
+        // of sight. (`visibleRect` alone isn't enough: views don't clip to their
+        // bounds, so inside a scroll view it covers the whole visible strip.)
+        let inside = bounds.intersection(visibleRect).contains(point)
+        if Self.debugPointer != nil { debugLog("hover check \(accessibilityLabel() ?? "?"): \(inside)") }
+        guard inside != hovering else { return }
+        hovering = inside
+        if !inside { pressed = false }
+        updateBackground()
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovering = true; updateBackground() }
+    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false; updateBackground() }
+    override func mouseDown(with event: NSEvent) { pressed = true; updateBackground() }
+
+    override func mouseUp(with event: NSEvent) {
+        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
+        pressed = false
+        updateBackground()
+        if inside { onClick?() }
+    }
+
+    /// Replaces the right-click menu (e.g. to open a popup instead).
+    var onRightClick: (() -> Void)?
+
+    override func rightMouseDown(with event: NSEvent) {
+        guard let onRightClick else { return super.rightMouseDown(with: event) }
+        onRightClick()
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onClick?()
+        return true
+    }
+
+    private func updateBackground() {
+        let alpha: CGFloat = pressed ? 0.22 : (hovering || isActive ? 0.12 : 0)
+        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateBackground()
+        styleDidChange()
+    }
+}
+
+/// A Dock-style icon button for the side panels: an SF Symbol, plain or on a plate
+/// in the module style, with an optional badge.
+final class IconButton: PanelButton {
     /// A small counter in the top-right corner; hidden at 0.
     var badgeCount: Int {
         get { Int(badgeText ?? "") ?? 0 }
@@ -15,8 +134,6 @@ final class IconButton: NSView {
     /// Colour of the symbol (e.g. the accent colour while a toggle is on). The
     /// Colored style draws every symbol white on the module's colour instead.
     var symbolTint: NSColor = .labelColor { didSet { applyStyle() } }
-    /// The module's colour, for the Colored style.
-    var moduleColor: NSColor? { didSet { applyStyle() } }
 
     private let imageView = StaticImageView()
     /// The coloured square (Colored) or solid plate (High Contrast) behind the symbol.
@@ -26,20 +143,12 @@ final class IconButton: NSView {
     private var showsCustomImage = false
     private let pointSize: CGFloat
     private var badge: (view: NSView, label: NSTextField)?
-    private var hovering = false
-    private var pressed = false
 
     init(symbol: String, accessibilityLabel: String, pointSize: CGFloat = 24) {
         self.pointSize = pointSize
         super.init(frame: .zero)
-        wantsLayer = true
-        layer?.cornerRadius = 14
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = false // the badge may stick out past the rounded corner
-
         plate.cornerCurve = .continuous
         layer?.insertSublayer(plate, at: 0)
-        applyIconColor()
         setSymbol(symbol, accessibilityLabel: accessibilityLabel)
         imageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(imageView)
@@ -48,25 +157,12 @@ final class IconButton: NSView {
             imageView.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         toolTip = accessibilityLabel
-        setAccessibilityRole(.button)
         setAccessibilityLabel(accessibilityLabel)
-        NotificationCenter.default.addObserver(self, selector: #selector(styleChanged),
-                                               name: PanelPrefs.didChange, object: nil)
-    }
-
-    @objc private func styleChanged() {
-        applyIconColor()
-        applyStyle()
-    }
-
-    /// Applies Settings › General › Icon colour by drawing the button in Light or
-    /// Dark mode, so the symbol, hover highlight and High Contrast plate all match.
-    private func applyIconColor() {
-        let forced = PanelPrefs.iconColor.appearance
-        if appearance?.name != forced?.name { appearance = forced }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func styleDidChange() { applyStyle() }
 
     func setSymbol(_ symbol: String, accessibilityLabel: String? = nil) {
         symbolName = symbol
@@ -137,72 +233,6 @@ final class IconButton: NSView {
         CATransaction.commit()
     }
 
-    /// Opens a menu next to the button, towards the middle of the screen: above it
-    /// beside a bottom Dock, to its side beside a Dock on the left or right.
-    func popUp(_ menu: NSMenu) {
-        let point = switch (window as? SidePanel)?.edge ?? .bottom {
-        case .bottom: NSPoint(x: 0, y: bounds.height + 6)
-        case .left: NSPoint(x: bounds.width + 6, y: bounds.height)
-        case .right: NSPoint(x: -menu.size.width - 6, y: bounds.height)
-        }
-        menu.popUp(positioning: nil, at: point, in: self)
-    }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    /// Debug only: a pretend pointer position (screen points) for testing hover
-    /// without moving the real pointer.
-    static var debugPointer: NSPoint?
-
-    /// The button's own square; `.inVisibleRect` would track the whole visible strip
-    /// when the button sits in a scrolling panel (see `refreshHover`).
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeAlways], owner: self))
-    }
-
-    /// Re-checks whether the pointer is over the button. Scrolling moves buttons under
-    /// a still pointer without any enter or exit events.
-    func refreshHover() {
-        guard let window else { return }
-        let screenPoint = Self.debugPointer ?? NSEvent.mouseLocation
-        let point = convert(window.convertPoint(fromScreen: screenPoint), from: nil)
-        // Only the button's own square, and only the part that isn't scrolled out of
-        // sight. (`visibleRect` alone isn't enough: views don't clip to their bounds,
-        // so inside a scroll view it covers the whole visible strip.)
-        let inside = bounds.intersection(visibleRect).contains(point)
-        if Self.debugPointer != nil { debugLog("hover check \(symbolLabel ?? "?"): \(inside)") }
-        guard inside != hovering else { return }
-        hovering = inside
-        if !inside { pressed = false }
-        updateBackground()
-    }
-
-    override func mouseEntered(with event: NSEvent) { hovering = true; updateBackground() }
-    override func mouseExited(with event: NSEvent) { hovering = false; pressed = false; updateBackground() }
-    override func mouseDown(with event: NSEvent) { pressed = true; updateBackground() }
-
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        pressed = false
-        updateBackground()
-        if inside { onClick?() }
-    }
-
-    /// Replaces the right-click menu (e.g. to open a popup instead).
-    var onRightClick: (() -> Void)?
-
-    override func rightMouseDown(with event: NSEvent) {
-        guard let onRightClick else { return super.rightMouseDown(with: event) }
-        onRightClick()
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        onClick?()
-        return true
-    }
-
     private func updateBadge() {
         guard let badgeText else {
             badge?.view.isHidden = true
@@ -243,17 +273,6 @@ final class IconButton: NSView {
         ])
         badge = (view, label)
         return (view, label)
-    }
-
-    private func updateBackground() {
-        let alpha: CGFloat = pressed ? 0.22 : (hovering || isActive ? 0.12 : 0)
-        layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(alpha).cgColor
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateBackground()
-        applyStyle()
     }
 }
 

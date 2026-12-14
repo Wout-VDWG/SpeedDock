@@ -153,6 +153,13 @@ enum OptionsUI {
         return picker
     }
 
+    /// A whole number in `range`, stored as an Int: a small field with a stepper and
+    /// a unit after it ("min").
+    static func number(_ key: String, default value: Int, range: ClosedRange<Int>, unit: String,
+                       module: ModuleID) -> NSView {
+        NumberOption(key: key, default: value, range: range, unit: unit, module: module)
+    }
+
     /// Runs `handler` on every edit of a text field (so nothing is lost if the sheet
     /// closes mid-edit).
     static func onTextChange(_ field: NSTextField, _ handler: @escaping () -> Void) {
@@ -172,6 +179,77 @@ enum OptionsUI {
         control.target = target
         control.action = #selector(ClosureTarget.run)
         objc_setAssociatedObject(control, &ClosureTarget.key, target, .OBJC_ASSOCIATION_RETAIN)
+    }
+}
+
+/// `OptionsUI.number`: saves as you type or step, so nothing is lost if the sheet
+/// closes mid-edit. A number out of range waits until it's in range, and snaps into
+/// it when you leave the field.
+final class NumberOption: NSStackView, NSTextFieldDelegate {
+    private let key: String
+    private let range: ClosedRange<Int>
+    private let module: ModuleID
+    private let field = NSTextField()
+    private let stepper = NSStepper()
+
+    init(key: String, default value: Int, range: ClosedRange<Int>, unit: String, module: ModuleID) {
+        self.key = key
+        self.range = range
+        self.module = module
+        super.init(frame: .zero)
+        let stored = (UserDefaults.standard.object(forKey: key) as? Int).map(clamp) ?? value
+        field.stringValue = "\(stored)"
+        field.alignment = .right
+        field.delegate = self
+        field.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        stepper.minValue = Double(range.lowerBound)
+        stepper.maxValue = Double(range.upperBound)
+        stepper.increment = 1
+        stepper.valueWraps = false
+        stepper.integerValue = stored
+        stepper.target = self
+        stepper.action = #selector(stepped)
+        let label = NSTextField(labelWithString: unit)
+        label.textColor = .secondaryLabelColor
+        // The same width for every unit, so the fields of a group line up.
+        label.widthAnchor.constraint(equalToConstant: 44).isActive = true
+        for view in [field, stepper, label] { addArrangedSubview(view) }
+        spacing = 2
+        setCustomSpacing(6, after: stepper)
+        // A stack view ignores content hugging: without these, a row may stretch it
+        // and its controls drift away from the row's end.
+        setHuggingPriority(.required, for: .horizontal)
+        setClippingResistancePriority(.required, for: .horizontal)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    private func clamp(_ number: Int) -> Int { min(max(number, range.lowerBound), range.upperBound) }
+
+    private var typed: Int? { Int(field.stringValue.trimmingCharacters(in: .whitespaces)) }
+
+    @objc private func stepped() {
+        field.stringValue = "\(stepper.integerValue)"
+        save(stepper.integerValue)
+    }
+
+    func controlTextDidChange(_ notification: Notification) {
+        guard let number = typed, range.contains(number) else { return }
+        stepper.integerValue = number
+        save(number)
+    }
+
+    func controlTextDidEndEditing(_ notification: Notification) {
+        let number = clamp(typed ?? stepper.integerValue)
+        field.stringValue = "\(number)"
+        stepper.integerValue = number
+        save(number)
+    }
+
+    private func save(_ number: Int) {
+        guard UserDefaults.standard.object(forKey: key) as? Int != number else { return }
+        UserDefaults.standard.set(number, forKey: key)
+        ModuleOptions.changed(module)
     }
 }
 

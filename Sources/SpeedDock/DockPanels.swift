@@ -181,6 +181,14 @@ final class DockPanels: NSObject {
         DispatchQueue.main.async { [weak self] in self?.refresh() }
     }
 
+    /// Debug only: takes both panels off screen for a while, as when the Dock hides,
+    /// then puts them back.
+    func debugHide(for seconds: TimeInterval) {
+        left.orderOut(nil)
+        right.orderOut(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in self?.refresh() }
+    }
+
     /// Re-reads the background from Settings › General.
     func applyBackground() {
         left.applyBackground()

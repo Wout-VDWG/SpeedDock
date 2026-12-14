@@ -39,7 +39,8 @@ final class KeepAwake: NSObject {
         button.menu?.delegate = self
         updateButton()
         NotificationCenter.default.addObserver(self, selector: #selector(optionsChanged(_:)),
-                                               name: ModuleOptions.didChange, object: ModuleID.keepAwake.rawValue)
+                                               name: ModuleOptions.didChange,
+                                               object: ModuleOptions.object(.keepAwake))
     }
 
     /// The display-sleep setting changed in Settings: re-create the assertion.
