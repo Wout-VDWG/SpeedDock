@@ -87,6 +87,14 @@ is under it. Windows are captured only when a preview opens, scaled down to the 
 they're shown at, and dropped when it closes. So previews cost nothing until you use
 them, and opening one takes about 20 ms of processor time.
 
+**Closing windows** can make apps quit the way they do on Windows: close an app's last
+window and a second later it quits, the same as ⌘Q, so it can still ask about unsaved
+work. Minimized windows and windows on other Spaces or in full screen keep an app open.
+Apps in the Keep Running list stay open without windows. The list starts with music,
+mail, chat and call apps, which work in the background. Finder never quits, and neither
+do apps that drop their Dock icon when their window closes, as many menu bar apps do.
+Nothing is polled: an Accessibility observer per app hears its windows open and close.
+
 ## Installing
 
 ```bash
@@ -148,7 +156,7 @@ turns it off again, and turning it back on asks again.
 
 | Permission | Used by | Why |
 |---|---|---|
-| Accessibility | The panels, Window Presets, Clipboard | Reading the Dock's size and position is how the panels know where to go. Window Presets moves and resizes other apps' windows. Clipboard notices ⌘-key presses to know when to look for a new copy. |
+| Accessibility | The panels, Window Presets, Clipboard, Closing windows | Reading the Dock's size and position is how the panels know where to go. Window Presets moves and resizes other apps' windows. Clipboard notices ⌘-key presses to know when to look for a new copy. Closing windows hears when an app's windows open and close. |
 | Screen Recording | Magnifier, Window previews | The loupe shows an enlarged image of the screen under the pointer. Window previews show a small picture of each window; without the permission they show the app's icon instead. |
 | Paste from Other Apps | Clipboard | Keeping a history means reading the clipboard after each copy. Copies that password managers mark as secret are skipped, and the history is never written to disk. |
 | Full Disk Access | Touch Screen | See below. |
@@ -193,6 +201,7 @@ SpeedDock keeps working.
 | Lock Screen | `SACLockScreenImmediate` from the login framework. |
 | Dock lock | The Dock's hidden `allow-display-switching` preference. |
 | Window previews | SkyLight's `CGSHWCaptureWindowList`, which captures one window by its number without listing every window first, and `_AXUIElementGetWindow`, which finds that number. Without them the previews show the app's icon instead of a picture. |
+| Closing windows | SkyLight's `SLSWindowQueryWindows`, which tells a window on another Space or in full screen from one an app has closed but kept. Without it no app is quit. |
 
 Because of these, and because SpeedDock needs Accessibility, it can't be sandboxed or
 distributed through the Mac App Store.

@@ -535,6 +535,17 @@ enum SkyLight {
     nonisolated(unsafe) private static let getWindow: GetWindow? = lookup("_AXUIElementGetWindow")
     nonisolated(unsafe) private static let mainConnection: MainConnection? = lookup("CGSMainConnectionID")
     nonisolated(unsafe) private static let captureWindowList: CaptureWindowList? = lookup("CGSHWCaptureWindowList")
+    private typealias QueryWindows = @convention(c) (Int32, CFArray, Int32) -> Unmanaged<CFTypeRef>?
+    private typealias QueryResultCopyWindows = @convention(c) (CFTypeRef) -> Unmanaged<CFTypeRef>?
+    private typealias IteratorAdvance = @convention(c) (CFTypeRef) -> Bool
+    private typealias IteratorWindowID = @convention(c) (CFTypeRef) -> UInt32
+    private typealias IteratorBits = @convention(c) (CFTypeRef) -> UInt64
+    nonisolated(unsafe) private static let queryWindows: QueryWindows? = lookup("SLSWindowQueryWindows")
+    nonisolated(unsafe) private static let queryResultCopyWindows: QueryResultCopyWindows? = lookup("SLSWindowQueryResultCopyWindows")
+    nonisolated(unsafe) private static let iteratorAdvance: IteratorAdvance? = lookup("SLSWindowIteratorAdvance")
+    nonisolated(unsafe) private static let iteratorWindowID: IteratorWindowID? = lookup("SLSWindowIteratorGetWindowID")
+    nonisolated(unsafe) private static let iteratorAttributes: IteratorBits? = lookup("SLSWindowIteratorGetAttributes")
+    nonisolated(unsafe) private static let iteratorTags: IteratorBits? = lookup("SLSWindowIteratorGetTags")
 
     // Capture options.
     private static let bestResolution: UInt32 = 1 << 8 // every pixel on Retina
@@ -548,6 +559,29 @@ enum SkyLight {
             return nil
         }
         return unsafeBitCast(symbol, to: T.self)
+    }
+
+    /// Of `ids`, the windows still open somewhere: shown on a Space (the one on
+    /// screen or one that isn't) or minimized. A window its app closed but kept for
+    /// later is ordered out, and isn't. Nil when the calls are missing.
+    ///
+    /// Read from each window's attributes and tags (measured on macOS 27): bit 0x2 of
+    /// the attributes is set while the window is ordered in, also on a Space that
+    /// isn't showing; tag bit 58 is yabai's other sign of that; tag bit 60 marks
+    /// a minimized window.
+    static func openWindows(_ ids: [CGWindowID]) -> Set<CGWindowID>? {
+        guard let queryWindows, let queryResultCopyWindows, let iteratorAdvance, let iteratorWindowID,
+              let iteratorAttributes, let iteratorTags, let mainConnection else { return nil }
+        guard !ids.isEmpty else { return [] }
+        guard let query = queryWindows(mainConnection(), ids as CFArray, Int32(ids.count))?.takeRetainedValue(),
+              let iterator = queryResultCopyWindows(query)?.takeRetainedValue() else { return nil }
+        var open = Set<CGWindowID>()
+        while iteratorAdvance(iterator) {
+            let orderedIn = iteratorAttributes(iterator) & 0x2 != 0 || iteratorTags(iterator) & (1 << 58) != 0
+            let minimized = iteratorTags(iterator) & (1 << 60) != 0
+            if orderedIn || minimized { open.insert(iteratorWindowID(iterator)) }
+        }
+        return open
     }
 
     /// The window number behind an Accessibility window.

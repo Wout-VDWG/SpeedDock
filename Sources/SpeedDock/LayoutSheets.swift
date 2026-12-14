@@ -177,6 +177,9 @@ final class AppChooser: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSe
     var onChange: (() -> Void)?
     /// The layout the apps are for; nil for a layout that doesn't exist yet.
     var target: String? { didSet { table.reloadData() } }
+    /// For a plain list of apps instead of a layout: apps already in it are ticked
+    /// and fixed, and rows don't say which layout an app has.
+    var alreadyIn: Set<String>? { didSet { table.reloadData() } }
     private(set) var selected: Set<String>
     /// Ticked apps in the order they were ticked.
     private(set) var selectedInOrder: [String]
@@ -255,7 +258,7 @@ final class AppChooser: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSe
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         let app = shown[row]
         let settings = ModuleSettings.shared
-        let current = settings.layoutID(forApp: app.bundleID)
+        let current = alreadyIn == nil ? settings.layoutID(forApp: app.bundleID) : nil
         let inTarget = isFixed(app.bundleID)
 
         let check = NSButton(checkboxWithTitle: "", target: nil, action: nil)
@@ -294,8 +297,9 @@ final class AppChooser: NSView, NSTableViewDataSource, NSTableViewDelegate, NSSe
         return false
     }
 
-    /// Already in the layout: ticked, and can't be unticked here.
+    /// Already in the layout (or list): ticked, and can't be unticked here.
     private func isFixed(_ id: String) -> Bool {
+        if let alreadyIn { return alreadyIn.contains(id) }
         let current = ModuleSettings.shared.layoutID(forApp: id)
         return current != nil && current == target
     }

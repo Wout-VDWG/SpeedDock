@@ -75,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(layoutSwitched),
                                                name: ModuleSettings.activeDidChange, object: nil)
         LayoutSwitcher.shared.start()
+        AutoQuit.shared.start()
         LoginItem.enableOnFirstRun()
         DebugHooks.shared.squeeze = { [unowned self] points in
             leftRow.squeeze = points

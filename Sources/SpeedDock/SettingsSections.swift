@@ -464,6 +464,8 @@ final class PriorityRow: NSView {
 final class FeaturesSection: SettingsSection {
     private let previews = NSSwitch()
     private let delay = NSPopUpButton()
+    private let quit = NSSwitch()
+    private let keepRunning = KeepRunningList()
 
     init() {
         super.init(title: "Features")
@@ -503,9 +505,136 @@ final class FeaturesSection: SettingsSection {
                           previews, width: width),
             OptionsUI.row("Delay", delay, width: width),
         ])
+
+        // Closing windows
+        quit.state = AutoQuitPrefs.isOn ? .on : .off
+        OptionsUI.bind(quit) { [unowned self] in
+            AutoQuitPrefs.isOn = quit.state == .on
+            keepRunning.isHidden = quit.state == .off
+        }
+        addGroup("Closing Windows", [
+            OptionsUI.row("Quit an app when its last window closes", quit, width: width),
+        ])
+        keepRunning.isHidden = !AutoQuitPrefs.isOn
+        addFullWidth(keepRunning)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+}
+
+/// Settings › Features › Keep Running: apps that stay open without windows.
+/// Lists only apps that are installed.
+final class KeepRunningList: NSStackView {
+    private var group: NSView?
+
+    init() {
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 8
+        let add = NSButton(title: "Add App…", target: nil, action: nil)
+        add.controlSize = .small
+        OptionsUI.bind(add) { [unowned self] in
+            if let window { KeepRunningSheet.present(over: window) }
+        }
+        let header = NSStackView(views: [SettingsSection.heading("Keep Running"), NSView(), add])
+        header.alignment = .centerY
+        addArrangedSubview(header)
+        header.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        reload()
+        NotificationCenter.default.addObserver(self, selector: #selector(reload), name: AutoQuitPrefs.didChange, object: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    @objc private func reload() {
+        group?.removeFromSuperview()
+        let apps = AutoQuitPrefs.keepRunning.map(AppInfo.lookUp).filter { $0.url != nil }
+        var rows = apps.map(row)
+        if rows.isEmpty {
+            let none = NSTextField(labelWithString: "None")
+            none.textColor = .secondaryLabelColor
+            let row = NSStackView(views: [none])
+            row.edgeInsets = NSEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+            row.heightAnchor.constraint(equalToConstant: 40).isActive = true
+            rows = [row]
+        }
+        let group = OptionsUI.group(rows, width: nil, dividerInset: 46)
+        addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        self.group = group
+    }
+
+    private func row(_ app: AppInfo) -> NSView {
+        let icon = NSImageView(image: app.icon)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        icon.heightAnchor.constraint(equalToConstant: 22).isActive = true
+        let name = NSTextField(labelWithString: app.name)
+        name.font = .systemFont(ofSize: 13)
+        name.lineBreakMode = .byTruncatingTail
+        name.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let remove = PerAppSection.removeButton(label: "Remove \(app.name)") {
+            AutoQuitPrefs.keepRunning.removeAll { $0 == app.bundleID }
+        }
+        let row = NSStackView(views: [icon, name, NSView(), remove])
+        row.spacing = 10
+        row.alignment = .centerY
+        row.edgeInsets = NSEdgeInsets(top: 0, left: 12, bottom: 0, right: 10)
+        row.heightAnchor.constraint(equalToConstant: 40).isActive = true
+        return row
+    }
+}
+
+/// Settings › Features › Keep Running › Add App…
+@MainActor
+enum KeepRunningSheet {
+    private static let width: CGFloat = 440
+
+    static func present(over window: NSWindow) {
+        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
+        let title = NSTextField(labelWithString: "Keep Apps Running")
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        let chooser = AppChooser(target: nil, selected: [])
+        chooser.alreadyIn = Set(AutoQuitPrefs.keepRunning)
+
+        let cancel = NSButton(title: "Cancel", target: nil, action: nil)
+        cancel.keyEquivalent = "\u{1b}"
+        let add = NSButton(title: "Add", target: nil, action: nil)
+        add.keyEquivalent = "\r"
+        add.isEnabled = false
+        chooser.onChange = { [weak add] in add?.isEnabled = !chooser.selected.isEmpty }
+        OptionsUI.bind(cancel) { [weak sheet, weak window] in
+            guard let sheet else { return }
+            window?.endSheet(sheet)
+        }
+        OptionsUI.bind(add) { [weak sheet, weak window] in
+            guard let sheet else { return }
+            let list = AutoQuitPrefs.keepRunning
+            AutoQuitPrefs.keepRunning = list + chooser.selectedInOrder.filter { !list.contains($0) }
+            window?.endSheet(sheet)
+        }
+        let buttons = NSStackView(views: [NSView(), cancel, add])
+
+        let content = NSStackView(views: [title, chooser, buttons])
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 6
+        content.setCustomSpacing(16, after: title)
+        content.setCustomSpacing(18, after: chooser)
+        content.edgeInsets = NSEdgeInsets(top: 20, left: 22, bottom: 20, right: 22)
+        for view in [chooser, buttons] {
+            view.widthAnchor.constraint(equalToConstant: width - 44).isActive = true
+        }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.widthAnchor.constraint(equalToConstant: width).isActive = true
+
+        sheet.contentView = content
+        sheet.setContentSize(content.fittingSize)
+        window.beginSheet(sheet)
+        DebugHooks.shared.sheetConfirm = { [weak add] in add?.performClick(nil) }
+        DebugHooks.shared.sheetCancel = { [weak cancel] in cancel?.performClick(nil) }
+    }
 }
 
 // MARK: - General

@@ -93,6 +93,23 @@ final class DebugHooks: NSObject {
                            name: NSNotification.Name("com.speeddock.debug.layouts"), object: nil)
         center.addObserver(self, selector: #selector(panelMenuNow),
                            name: NSNotification.Name("com.speeddock.debug.panelmenu"), object: nil)
+        center.addObserver(self, selector: #selector(autoQuitNow(_:)),
+                           name: NSNotification.Name("com.speeddock.debug.autoquit"), object: nil)
+    }
+
+    /// Quitting apps when their last window closes, by userInfo:
+    /// - `watch`: a bundle ID to watch even with the setting off, so tests needn't
+    ///   change it ("" stops).
+    /// - `dryRun`: 1 logs "quitting" instead of quitting, 0 quits again.
+    /// - `status`: 1 logs every Dock app's open windows, on this Space and others.
+    @objc private func autoQuitNow(_ note: Notification) {
+        let info = note.userInfo ?? [:]
+        let watch = info["watch"] as? String
+        let dryRun = (info["dryRun"] as? String).map { $0 == "1" } ?? (info["dryRun"] as? NSNumber)?.boolValue
+        if watch != nil || dryRun != nil { AutoQuit.shared.debug(watch: watch, dryRun: dryRun) }
+        if (info["status"] as? String) == "1" || (info["status"] as? NSNumber)?.boolValue == true {
+            AutoQuit.shared.debugStatus()
+        }
     }
 
     /// Layouts, by `action` in userInfo:
@@ -328,6 +345,8 @@ final class DebugHooks: NSObject {
         if let right = (info["right"] as? NSNumber)?.boolValue { ModuleSettings.shared.setPanel(.right, on: right) }
         // Restarts the Dock when it changes the setting.
         if let lock = (info["dockLock"] as? NSNumber)?.boolValue { DockLock.setOn(lock) }
+        // Quits apps for real unless the autoquit hook's dry run is on.
+        if let quit = (info["autoQuit"] as? NSNumber)?.boolValue { AutoQuitPrefs.isOn = quit }
     }
 
     /// Set by the app: renders each panel's buttons to a PNG in the temp folder.
